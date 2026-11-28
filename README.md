@@ -43,8 +43,9 @@ Forgot a password? `npm run reset-password` (asks for the email and a new hidden
 | --- | --- | --- |
 | `/`, `/pricing`, `/how-it-works`, `/about`, `/contact` | Anyone | Public website. Pricing shows the active plans from the database |
 | `/request?plan=<id>` | Anyone | Registration request form for a plan |
-| `/request/status/<token>` | Customer | Private status link for a request (only the token's hash is stored) |
-| `/super-admin/requests` | Super Admin | New school requests and contact-form messages |
+| `/request/status/<token>` | Customer | Private status link: request status, payment instructions, "I have paid" form, and after activation "Set up your login" (`/setup`) |
+| `/super-admin/requests` | Super Admin | New school and plan-change requests (approve with any plan and amount, reject, verify payments, activate) and contact-form messages |
+| `/school/plan` | School Admin | Current plan, storage and student usage, plan-change requests and payment |
 | `/super-admin/emails` | Super Admin | Email outbox (no email service connected yet: emails stay queued here) |
 | `/super-admin` | Super Admin | Dashboard, "needs attention" list, recent activity |
 | `/super-admin/schools` | Super Admin | Create/edit schools, School Admins, subscription, payments |
@@ -66,7 +67,9 @@ Forgot a password? `npm run reset-password` (asks for the email and a new hidden
 - Imports are all-or-nothing and are re-checked on import, even after a preview.
 - **Plans** define a storage limit, an optional student limit and a list of features. Subscriptions copy the limits when they start, so later plan edits never change an existing customer. Retired plans are hidden from the website.
 - **The public website runs with its own database role (`public`)**: it can read active plans, add a new-school request (and read back only the request whose status token it presents) and add a contact message. Nothing else. Forms have a hidden honeypot field and limits of 5 submissions per IP address per hour (and 3 requests per email address per day).
-- **Requests never activate anything by themselves.** A Super Admin reviews each request first.
+- **Requests never activate anything by themselves.** The flow is: request → Super Admin approves (may choose another plan and amount) → customer pays and sends the reference and an optional receipt (image or PDF, max 2 MB) → Super Admin verifies → activation. Activation is one database transaction: for a new school it creates the school, its first School Admin (with an unknown random password), the subscription and the payment; the customer then chooses their own password from their private status link (valid 30 days). Payments received another way (e.g. cash) can be entered by the Super Admin; an approved amount of 0 needs no payment.
+- **Plan changes (upgrades/downgrades/renewals)** replace the subscription's limits; students, classes and attendance are never touched. A 1.5 GB plan gives 1.5 GB in total. One open request per school at a time.
+- **Payment instructions** (bank / wallet details) are set by the Super Admin under Settings → Payments.
 - Photos are resized in the browser and stored in the database (`student_photos`), so no extra file storage service is needed.
 
 ## Not done yet

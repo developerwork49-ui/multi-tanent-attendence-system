@@ -50,6 +50,28 @@ export function SettingsForm({ initial, timeZones }: Props) {
       </Card>
 
       <Card>
+        <CardHeader title="Payments" />
+        <div className="grid gap-4 p-5">
+          <Field
+            label="Payment instructions"
+            htmlFor="paymentInstructions"
+            error={err("paymentInstructions")}
+            hint="Shown to customers once their request is approved: bank account, mobile wallet number, what to write as the reference."
+          >
+            <textarea
+              id="paymentInstructions"
+              name="paymentInstructions"
+              rows={5}
+              maxLength={2000}
+              defaultValue={v.paymentInstructions}
+              className={inputClass}
+              placeholder={"Bank: …\nAccount title: …\nAccount number / IBAN: …\nPlease use your request reference (e.g. REQ-00042) as the payment reference."}
+            />
+          </Field>
+        </div>
+      </Card>
+
+      <Card>
         <CardHeader title="Defaults for new schools" />
         <div className="grid gap-4 p-5 sm:grid-cols-2">
           <Field label="Default time zone" htmlFor="defaultTimezone" required error={err("defaultTimezone")} hint="Pre-selected when you create a school.">

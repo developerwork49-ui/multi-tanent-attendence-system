@@ -8,7 +8,7 @@ import { getClientIp } from "@/lib/auth/session";
 import { invalid, readFields, type FormState } from "@/lib/form";
 import { settingsSchema } from "@/lib/validation/settings";
 
-const FIELDS = ["platformName", "supportEmail", "supportPhone", "upgradeMessage", "defaultTimezone"] as const;
+const FIELDS = ["platformName", "supportEmail", "supportPhone", "upgradeMessage", "paymentInstructions", "defaultTimezone"] as const;
 
 export async function saveSettings(_prev: FormState, formData: FormData): Promise<FormState> {
   const user = await requireSuperAdmin();

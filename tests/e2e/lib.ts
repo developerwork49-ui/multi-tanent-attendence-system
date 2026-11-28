@@ -280,6 +280,7 @@ export async function cleanup() {
       await tx.$executeRawUnsafe(
         `DELETE FROM email_outbox WHERE request_id IN ${requests} OR contact_message_id IN ${messages} OR to_address LIKE '%@${EMAIL_DOMAIN}'`,
       );
+      await tx.$executeRawUnsafe(`DELETE FROM payment_submissions WHERE request_id IN ${requests} OR school_id IN ${schools}`);
       await tx.$executeRawUnsafe(`DELETE FROM subscription_requests WHERE id IN ${requests}`);
       await tx.$executeRawUnsafe(`DELETE FROM contact_messages WHERE id IN ${messages}`);
       for (const t of ["notification_reads", "attendance", "student_photos", "students", "class_groups", "payments", "subscriptions"]) {

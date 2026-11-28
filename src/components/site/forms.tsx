@@ -2,7 +2,7 @@
 
 import { useActionState } from "react";
 import type { FormState } from "@/lib/form";
-import { sendContactMessage, submitRequest } from "@/app/(site)/actions";
+import { sendContactMessage, setupAccount, submitRequest } from "@/app/(site)/actions";
 import { HONEYPOT_FIELD } from "@/lib/validation/public";
 import { Alert, Button, Field, FormMessage, ariaFor, inputClass } from "@/components/ui";
 
@@ -117,6 +117,29 @@ export function RequestForm({ plans, selectedPlanId }: { plans: PlanOption[]; se
           {pending ? "Sending…" : "Send request"}
         </Button>
       </div>
+    </form>
+  );
+}
+
+/** New school's admin chooses their password (from the private status link). */
+export function SetupForm({ token, email }: { token: string; email: string }) {
+  const { state, formAction, pending, err } = useForm(setupAccount);
+  return (
+    <form action={formAction} className="space-y-4" noValidate>
+      <input type="hidden" name="token" value={token} />
+      <FormMessage state={state} />
+      <Field label="Sign-in email" htmlFor="setup-email">
+        <input id="setup-email" value={email} readOnly autoComplete="username" className={`${inputClass} bg-zinc-50 text-zinc-600`} />
+      </Field>
+      <Field label="New password" htmlFor="password" required error={err("password")} hint="At least 10 characters.">
+        <input id="password" name="password" type="password" autoComplete="new-password" required minLength={10} maxLength={200} className={inputClass} {...ariaFor(err("password"), "password")} />
+      </Field>
+      <Field label="Repeat the password" htmlFor="confirm" required error={err("confirm")}>
+        <input id="confirm" name="confirm" type="password" autoComplete="new-password" required className={inputClass} {...ariaFor(err("confirm"), "confirm")} />
+      </Field>
+      <Button type="submit" size="lg" className="w-full" disabled={pending}>
+        {pending ? "Saving…" : "Save password and sign in"}
+      </Button>
     </form>
   );
 }

@@ -118,17 +118,18 @@ model School {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  users             User[]
-  subscriptions     Subscription[]
-  payments          Payment[]
-  classGroups       ClassGroup[]
-  students          Student[]
-  attendance        Attendance[]
-  auditLogs         AuditLog[]
-  studentPhotos     StudentPhoto[]
-  notifications     Notification[]
-  notificationReads NotificationRead[]
-  requests          SubscriptionRequest[]
+  users              User[]
+  subscriptions      Subscription[]
+  payments           Payment[]
+  classGroups        ClassGroup[]
+  students           Student[]
+  attendance         Attendance[]
+  auditLogs          AuditLog[]
+  studentPhotos      StudentPhoto[]
+  notifications      Notification[]
+  notificationReads  NotificationRead[]
+  requests           SubscriptionRequest[]
+  paymentSubmissions PaymentSubmission[]
 
   @@map("schools")
 }
@@ -164,7 +165,11 @@ model User {
   notificationReads NotificationRead[]
   auditLogs         AuditLog[]
   sessions          Session[]
-  reviewedRequests  SubscriptionRequest[]
+  reviewedRequests  SubscriptionRequest[] @relation("RequestReviewer")
+  requestedRequests SubscriptionRequest[] @relation("RequestRequester")
+  adminForRequests  SubscriptionRequest[] @relation("RequestAdmin")
+  submittedPayments PaymentSubmission[]   @relation("PaymentSubmitter")
+  reviewedPayments  PaymentSubmission[]   @relation("PaymentReviewer")
 
   /// Lets other tables link to "this admin of this school" (tenant-safe).
   @@unique([schoolId, id])
@@ -227,9 +232,11 @@ model Subscription {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  school   School    @relation(fields: [schoolId], references: [id], onDelete: Restrict)
-  plan     Plan      @relation(fields: [planId], references: [id], onDelete: Restrict)
+  school   School                @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  plan     Plan                  @relation(fields: [planId], references: [id], onDelete: Restrict)
   payments Payment[]
+  /// The request this subscription was activated from (if any).
+  requests SubscriptionRequest[]
 
   @@unique([schoolId, id])
   @@index([schoolId, status])
@@ -252,10 +259,12 @@ model Payment {
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  school       School        @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  school       School             @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   /// Composite link: the subscription must belong to the SAME school.
-  subscription Subscription? @relation(fields: [schoolId, subscriptionId], references: [schoolId, id], onDelete: Restrict)
-  recordedBy   User?         @relation(fields: [recordedById], references: [id], onDelete: SetNull)
+  subscription Subscription?      @relation(fields: [schoolId, subscriptionId], references: [schoolId, id], onDelete: Restrict)
+  recordedBy   User?              @relation(fields: [recordedById], references: [id], onDelete: SetNull)
+  /// The customer submission this payment was verified from (if any).
+  submission   PaymentSubmission?
 
   @@index([schoolId, paidOn])
   @@map("payments")
@@ -421,17 +430,19 @@ model AuditLog {
 
 /// Platform-wide settings. Exactly one row (id = 1, enforced by a CHECK).
 model PlatformSettings {
-  id              Int      @id @default(1)
+  id                  Int      @id @default(1)
   /// Product name shown in the sidebar, sign-in page and browser tab.
-  platformName    String   @default("Attendance") @map("platform_name") @db.VarChar(80)
+  platformName        String   @default("Attendance") @map("platform_name") @db.VarChar(80)
   /// How schools reach the platform team (shown to School Admins).
-  supportEmail    String?  @map("support_email") @db.VarChar(254)
-  supportPhone    String?  @map("support_phone") @db.VarChar(40)
+  supportEmail        String?  @map("support_email") @db.VarChar(254)
+  supportPhone        String?  @map("support_phone") @db.VarChar(40)
   /// Extra text shown to schools when storage is full or there is no plan.
-  upgradeMessage  String?  @map("upgrade_message") @db.VarChar(500)
+  upgradeMessage      String?  @map("upgrade_message") @db.VarChar(500)
+  /// Bank / wallet details shown to customers whose request was approved.
+  paymentInstructions String?  @map("payment_instructions") @db.VarChar(2000)
   /// Pre-selected time zone when creating a new school.
-  defaultTimezone String   @default("Asia/Karachi") @map("default_timezone") @db.VarChar(64)
-  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  defaultTimezone     String   @default("Asia/Karachi") @map("default_timezone") @db.VarChar(64)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("platform_settings")
 }
@@ -534,14 +545,32 @@ model SubscriptionRequest {
   reviewedAt   DateTime? @map("reviewed_at") @db.Timestamptz(3)
   decisionNote String?   @map("decision_note") @db.VarChar(1000)
 
+  /// Amount the customer must pay (set on approval, minor units).
+  amountDueMinor   Int?      @map("amount_due_minor")
+  currency         String?   @db.Char(3)
+  /// School Admin who asked for an upgrade.
+  requestedById    Int?      @map("requested_by_id")
+  /// School Admin login created when a new school is activated.
+  adminUserId      Int?      @map("admin_user_id")
+  /// Subscription started when the request was completed.
+  subscriptionId   Int?      @map("subscription_id")
+  activatedAt      DateTime? @map("activated_at") @db.Timestamptz(3)
+  /// When the new school's admin chose their password via the status link.
+  setupCompletedAt DateTime? @map("setup_completed_at") @db.Timestamptz(3)
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  school        School?       @relation(fields: [schoolId], references: [id], onDelete: Restrict)
-  requestedPlan Plan          @relation("RequestedPlan", fields: [requestedPlanId], references: [id], onDelete: Restrict)
-  approvedPlan  Plan?         @relation("ApprovedPlan", fields: [approvedPlanId], references: [id], onDelete: Restrict)
-  reviewedBy    User?         @relation(fields: [reviewedById], references: [id], onDelete: SetNull)
+  school        School?             @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  requestedPlan Plan                @relation("RequestedPlan", fields: [requestedPlanId], references: [id], onDelete: Restrict)
+  approvedPlan  Plan?               @relation("ApprovedPlan", fields: [approvedPlanId], references: [id], onDelete: Restrict)
+  reviewedBy    User?               @relation("RequestReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  requestedBy   User?               @relation("RequestRequester", fields: [requestedById], references: [id], onDelete: SetNull)
+  adminUser     User?               @relation("RequestAdmin", fields: [adminUserId], references: [id], onDelete: SetNull)
+  /// Composite link: the subscription must belong to the SAME school.
+  subscription  Subscription?       @relation(fields: [schoolId, subscriptionId], references: [schoolId, id], onDelete: Restrict)
   emails        EmailOutbox[]
+  payments      PaymentSubmission[]
 
   @@index([status, createdAt])
   @@index([schoolId])
@@ -607,4 +636,59 @@ model EmailOutbox {
   @@index([requestId])
   @@index([contactMessageId])
   @@map("email_outbox")
+}
+
+enum PaymentSubmissionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+
+  @@map("payment_submission_status")
+}
+
+/// Payment details sent by a customer for an approved request (from the
+/// private status page, or from the School Admin portal for upgrades),
+/// waiting for the Super Admin to verify them. A verified submission
+/// becomes a row in `payments`.
+model PaymentSubmission {
+  id        Int                     @id @default(autoincrement())
+  requestId Int                     @map("request_id")
+  /// Set for upgrades (the school already exists); null for new schools.
+  schoolId  Int?                    @map("school_id")
+  status    PaymentSubmissionStatus @default(PENDING)
+
+  amountMinor Int           @map("amount_minor")
+  currency    String        @db.Char(3)
+  method      PaymentMethod
+  /// Bank / wallet transaction reference.
+  reference   String        @db.VarChar(200)
+  paidOn      DateTime      @map("paid_on") @db.Date
+  payerName   String?       @map("payer_name") @db.VarChar(200)
+  note        String?       @db.VarChar(1000)
+
+  /// Optional receipt / screenshot (image or PDF, max 2 MB).
+  proofContentType String? @map("proof_content_type") @db.VarChar(30)
+  proofBytes       Int?    @map("proof_bytes")
+  proofData        Bytes?  @map("proof_data")
+
+  submittedById Int?      @map("submitted_by_id")
+  ipAddress     String?   @map("ip_address") @db.VarChar(45)
+  reviewedById  Int?      @map("reviewed_by_id")
+  reviewedAt    DateTime? @map("reviewed_at") @db.Timestamptz(3)
+  reviewNote    String?   @map("review_note") @db.VarChar(1000)
+  /// The verified payment created from this submission.
+  paymentId     Int?      @unique @map("payment_id")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  request     SubscriptionRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  school      School?             @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  submittedBy User?               @relation("PaymentSubmitter", fields: [submittedById], references: [id], onDelete: SetNull)
+  reviewedBy  User?               @relation("PaymentReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  payment     Payment?            @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([requestId, status])
+  @@index([schoolId])
+  @@index([status, createdAt])
+  @@map("payment_submissions")
 }

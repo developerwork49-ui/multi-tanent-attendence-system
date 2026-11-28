@@ -412,6 +412,77 @@ SELECT pg_temp.expect_ok('System queues an email for a request',
 SELECT pg_temp.expect_fail('Outbox address with capitals',
   $q$INSERT INTO email_outbox (to_address, subject, body, kind) VALUES ('A@X.com', 's', 'b', 'k')$q$);
 
+\echo '--- Phase 16: approval, payments, upgrades ---'
+SELECT pg_temp.act_as('system');
+SELECT set_config('app.request_token_hash', '', true);
+SELECT pg_temp.expect_fail('Approved request without plan and amount',
+  $q$UPDATE subscription_requests SET status = 'AWAITING_PAYMENT' WHERE id = 9002$q$);
+SELECT pg_temp.expect_fail('Completed request without school and subscription',
+  $q$UPDATE subscription_requests SET status = 'COMPLETED', approved_plan_id = 9001, amount_due_minor = 1, currency = 'PKR', reviewed_at = now() WHERE id = 9002$q$);
+SELECT pg_temp.expect_ok('System approves request 9002',
+  $q$UPDATE subscription_requests SET status = 'AWAITING_PAYMENT', approved_plan_id = 9001, amount_due_minor = 250000, currency = 'PKR', reviewed_at = now() WHERE id = 9002$q$);
+SELECT pg_temp.expect_ok('Upgrade request for School A',
+  $q$INSERT INTO subscription_requests (id, type, school_id, requested_plan_id, school_name, contact_name, email, phone, status_token_hash, updated_at)
+     VALUES (9003, 'UPGRADE', 9001, 9001, 'Test School A', 'A', 'a@x.com', '0300', repeat('a', 64), now())$q$);
+SELECT pg_temp.expect_fail('Second open request for the same school',
+  $q$INSERT INTO subscription_requests (type, school_id, requested_plan_id, school_name, contact_name, email, phone, status_token_hash, updated_at)
+     VALUES ('UPGRADE', 9001, 9001, 'Test School A', 'A', 'a@x.com', '0300', repeat('b', 64), now())$q$);
+SELECT pg_temp.expect_fail('Payment proof that is not an image or PDF',
+  $q$INSERT INTO payment_submissions (request_id, amount_minor, currency, method, reference, paid_on, proof_content_type, proof_bytes, proof_data)
+     VALUES (9002, 100, 'PKR', 'BANK_TRANSFER', 'R', '2026-11-01', 'text/html', 4, '\x3c68313e')$q$);
+SELECT pg_temp.expect_fail('Payment proof size that does not match the file',
+  $q$INSERT INTO payment_submissions (request_id, amount_minor, currency, method, reference, paid_on, proof_content_type, proof_bytes, proof_data)
+     VALUES (9002, 100, 'PKR', 'BANK_TRANSFER', 'R', '2026-11-01', 'image/png', 99, '\x89504e47')$q$);
+SELECT pg_temp.expect_fail('Zero payment amount',
+  $q$INSERT INTO payment_submissions (request_id, amount_minor, currency, method, reference, paid_on) VALUES (9002, 0, 'PKR', 'CASH', 'R', '2026-11-01')$q$);
+SELECT pg_temp.expect_fail('Approved submission without a ledger payment',
+  $q$INSERT INTO payment_submissions (request_id, amount_minor, currency, method, reference, paid_on, status, reviewed_at) VALUES (9002, 1, 'PKR', 'CASH', 'R', '2026-11-01', 'APPROVED', now())$q$);
+SELECT pg_temp.expect_fail('Submission filed under another school than its request',
+  $q$INSERT INTO payment_submissions (request_id, school_id, amount_minor, currency, method, reference, paid_on) VALUES (9003, 9002, 1, 'PKR', 'CASH', 'R', '2026-11-01')$q$);
+
+\echo '--- RLS: customer paying through the status link ---'
+SELECT pg_temp.act_as('public');
+SELECT set_config('app.request_token_hash', repeat('f', 64), true);
+SELECT pg_temp.expect_ok('Customer sends payment for their approved request',
+  $q$INSERT INTO payment_submissions (id, request_id, amount_minor, currency, method, reference, paid_on) VALUES (9001, 9002, 250000, 'PKR', 'BANK_TRANSFER', 'TX-1', '2026-11-01')$q$);
+SELECT pg_temp.expect_fail('Second payment waiting for verification',
+  $q$INSERT INTO payment_submissions (request_id, amount_minor, currency, method, reference, paid_on) VALUES (9002, 1, 'PKR', 'BANK_TRANSFER', 'TX-2', '2026-11-01')$q$);
+SELECT pg_temp.expect_count('Customer sees their own payment', 'SELECT count(*) FROM payment_submissions', 1);
+SELECT pg_temp.expect_fail('Customer pays for a request that is not approved',
+  $q$INSERT INTO payment_submissions (request_id, amount_minor, currency, method, reference, paid_on) VALUES (9001, 1, 'PKR', 'CASH', 'R', '2026-11-01')$q$);
+SELECT pg_temp.expect_fail('Customer pays for a school''s upgrade',
+  $q$INSERT INTO payment_submissions (request_id, school_id, amount_minor, currency, method, reference, paid_on) VALUES (9003, 9001, 1, 'PKR', 'CASH', 'R', '2026-11-01')$q$);
+SELECT pg_temp.expect_count('Customer cannot approve their own payment',
+  $q$WITH u AS (UPDATE payment_submissions SET status = 'APPROVED' WHERE id = 9001 RETURNING 1) SELECT count(*) FROM u$q$, 0);
+SELECT set_config('app.request_token_hash', repeat('e', 64), true);
+SELECT pg_temp.expect_count('Other token: sees no payments', 'SELECT count(*) FROM payment_submissions', 0);
+SELECT set_config('app.request_token_hash', '', true);
+
+\echo '--- RLS: School Admin plan changes ---'
+SELECT pg_temp.act_as('school_admin', '9001');
+SELECT pg_temp.expect_count('School A sees its own request only', 'SELECT count(*) FROM subscription_requests', 1);
+SELECT pg_temp.expect_count('School A cannot see new-school payments', 'SELECT count(*) FROM payment_submissions', 0);
+SELECT pg_temp.expect_fail('School A asks for an upgrade for School B',
+  $q$INSERT INTO subscription_requests (type, school_id, requested_plan_id, school_name, contact_name, email, phone, status_token_hash, updated_at)
+     VALUES ('UPGRADE', 9002, 9001, 'B', 'A', 'a@x.com', '0300', repeat('c', 64), now())$q$);
+SELECT pg_temp.expect_fail('School A creates an already-approved request',
+  $q$INSERT INTO subscription_requests (type, status, school_id, requested_plan_id, approved_plan_id, amount_due_minor, currency, reviewed_at, school_name, contact_name, email, phone, status_token_hash, updated_at)
+     VALUES ('UPGRADE', 'AWAITING_PAYMENT', 9001, 9001, 9001, 0, 'PKR', now(), 'A', 'A', 'a@x.com', '0300', repeat('c', 64), now())$q$);
+SELECT pg_temp.expect_fail('School A pays before approval',
+  $q$INSERT INTO payment_submissions (request_id, school_id, amount_minor, currency, method, reference, paid_on) VALUES (9003, 9001, 1, 'PKR', 'CASH', 'R', '2026-11-01')$q$);
+SELECT pg_temp.expect_count('School A cannot approve its own request',
+  $q$WITH u AS (UPDATE subscription_requests SET status = 'COMPLETED' WHERE id = 9003 RETURNING 1) SELECT count(*) FROM u$q$, 0);
+SELECT pg_temp.act_as('system');
+UPDATE subscription_requests SET status = 'AWAITING_PAYMENT', approved_plan_id = 9001, amount_due_minor = 250000, currency = 'PKR', reviewed_at = now() WHERE id = 9003;
+SELECT pg_temp.act_as('school_admin', '9001');
+SELECT pg_temp.expect_ok('School A pays for its approved upgrade',
+  $q$INSERT INTO payment_submissions (id, request_id, school_id, amount_minor, currency, method, reference, paid_on) VALUES (9002, 9003, 9001, 250000, 'PKR', 'ONLINE', 'TX-3', '2026-11-01')$q$);
+SELECT pg_temp.act_as('school_admin', '9002');
+SELECT pg_temp.expect_count('School B sees none of School A''s requests or payments',
+  'SELECT (SELECT count(*) FROM subscription_requests) + (SELECT count(*) FROM payment_submissions)', 0);
+SELECT pg_temp.act_as('super_admin');
+SELECT pg_temp.expect_count('Super Admin sees all test payments', 'SELECT count(*) FROM payment_submissions WHERE id IN (9001, 9002)', 2);
+
 -- Stop with an error if any check failed.
 DO $$
 DECLARE n int;

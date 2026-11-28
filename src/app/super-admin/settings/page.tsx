@@ -32,6 +32,7 @@ async function Content() {
         supportEmail: s.supportEmail ?? "",
         supportPhone: s.supportPhone ?? "",
         upgradeMessage: s.upgradeMessage ?? "",
+        paymentInstructions: s.paymentInstructions ?? "",
         defaultTimezone: s.defaultTimezone,
       }}
     />

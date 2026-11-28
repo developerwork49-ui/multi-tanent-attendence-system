@@ -11,6 +11,7 @@ import { invalid, readFields, toId, type FormState } from "@/lib/form";
 import { assignPlanSchema, paymentSchema, planSchema } from "@/lib/validation/billing";
 import { MB } from "@/lib/validation/school";
 import { periodEnd } from "@/lib/billing";
+import { closeCurrent } from "@/lib/subscriptions";
 import { dateOnlyToDb, dbToDateOnly, startOfDayInZone, todayInZone } from "@/lib/dates";
 
 /*
@@ -109,21 +110,6 @@ export async function setPlanActive(_prev: FormState, formData: FormData): Promi
 // ---------------------------------------------------------------------
 //  Subscriptions
 // ---------------------------------------------------------------------
-
-/** Closes the school's current subscription (if any) so a new one can start. */
-async function closeCurrent(tx: Tx, schoolId: number, now: Date) {
-  const open = await tx.subscription.findMany({
-    where: { schoolId, status: { in: ["ACTIVE", "TRIAL"] } },
-    select: { id: true, endsAt: true },
-  });
-  for (const s of open) {
-    await tx.subscription.update({
-      where: { id: s.id },
-      data: { status: s.endsAt <= now ? "EXPIRED" : "CANCELLED" },
-    });
-  }
-  return open.map((s) => s.id);
-}
 
 /** Puts a school on a plan (replaces its current subscription, if any). */
 export async function assignPlan(_prev: FormState, formData: FormData): Promise<FormState> {

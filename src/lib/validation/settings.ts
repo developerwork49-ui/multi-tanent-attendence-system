@@ -13,6 +13,7 @@ export const settingsSchema = z.object({
   supportEmail: optional(254).refine((v) => v === null || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), "Enter a valid email address."),
   supportPhone: optional(40),
   upgradeMessage: optional(500),
+  paymentInstructions: optional(2000),
   defaultTimezone: z.string().refine(isValidTimeZone, "Choose a time zone from the list."),
 });
 

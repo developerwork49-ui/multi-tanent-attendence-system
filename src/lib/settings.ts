@@ -8,6 +8,7 @@ export type PlatformSettings = {
   supportEmail: string | null;
   supportPhone: string | null;
   upgradeMessage: string | null;
+  paymentInstructions: string | null;
   defaultTimezone: string;
 };
 
@@ -16,6 +17,7 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   supportEmail: null,
   supportPhone: null,
   upgradeMessage: null,
+  paymentInstructions: null,
   defaultTimezone: "Asia/Karachi",
 };
 
@@ -33,7 +35,7 @@ export const getPlatformSettings = cache(async (): Promise<PlatformSettings> => 
     const row = await systemDb((tx) =>
       tx.platformSettings.findUnique({
         where: { id: 1 },
-        select: { platformName: true, supportEmail: true, supportPhone: true, upgradeMessage: true, defaultTimezone: true },
+        select: { platformName: true, supportEmail: true, supportPhone: true, upgradeMessage: true, paymentInstructions: true, defaultTimezone: true },
       }),
     );
     return row ?? DEFAULT_SETTINGS;

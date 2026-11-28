@@ -11,6 +11,14 @@ import type { Tone } from "@/components/ui";
  * presents the matching token.
  */
 
+/** Days after activation during which the status link can set the first password. */
+export const SETUP_DAYS = 30;
+
+/** True once the window for choosing the first password has passed. */
+export function setupExpired(activatedAt: Date, now = new Date()): boolean {
+  return now.getTime() - activatedAt.getTime() > SETUP_DAYS * 86_400_000;
+}
+
 /** A new random status-link token and the hash stored in the database. */
 export function newStatusToken(): { token: string; hash: string } {
   const token = randomBytes(32).toString("base64url");
