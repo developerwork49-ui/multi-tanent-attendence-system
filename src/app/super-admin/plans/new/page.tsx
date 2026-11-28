@@ -20,7 +20,7 @@ async function Content() {
   return (
     <>
       <PageHeader title="New plan" description={<Crumbs items={[["Plans", "/super-admin/plans"], ["New"]]} />} />
-      <PlanForm initial={{ name: "", description: "", storageLimitMb: "", price: "", currency: "PKR", billingPeriod: "MONTHLY" }} />
+      <PlanForm initial={{ name: "", description: "", storageLimitMb: "", price: "", currency: "PKR", billingPeriod: "MONTHLY", studentLimit: "", features: "", sortOrder: "0" }} />
     </>
   );
 }

@@ -9,7 +9,7 @@ import { loadRegister } from "@/lib/register";
 import { registerFilters } from "@/lib/register-params";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { ActionButton } from "@/components/action-button";
-import { Button, Card, EmptyState, inputClass, PageHeader, Pagination, subtleLink, buttonClass, inputBase } from "@/components/ui";
+import { Button, Card, EmptyState, PageHeader, Pagination, subtleLink, buttonClass, inputBase } from "@/components/ui";
 import { icons } from "@/components/icons";
 import { RegisterGrid } from "./register-grid";
 import { markRestAbsent } from "./actions";

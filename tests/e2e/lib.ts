@@ -108,9 +108,12 @@ export type Res = { status: number; html: string; text: string; location: string
 
 export class Client {
   cookie?: string;
+  /** Extra headers sent with every request (e.g. x-forwarded-for). */
+  headers: Record<string, string> = {};
 
   private async send(path: string, init: RequestInit = {}): Promise<Res> {
     const headers = new Headers(init.headers);
+    for (const [k, v] of Object.entries(this.headers)) headers.set(k, v);
     if (this.cookie) headers.set("cookie", `sid=${this.cookie}`);
     headers.set("origin", BASE);
     const r = await fetch(BASE + path, { ...init, headers, redirect: "manual" });
@@ -259,16 +262,26 @@ export async function cleanup() {
       await tx.$executeRawUnsafe(`SELECT set_config('app.role', 'system', true)`);
       const schools = `(SELECT id FROM schools WHERE slug LIKE '${SLUG_PREFIX}%')`;
       const users = `(SELECT id FROM users WHERE email LIKE '%@${EMAIL_DOMAIN}')`;
+      const plans = `(SELECT id FROM plans WHERE name LIKE '${PLAN_PREFIX}%')`;
+      const requests = `(SELECT id FROM subscription_requests WHERE email LIKE '%@${EMAIL_DOMAIN}' OR school_id IN ${schools} OR requested_plan_id IN ${plans} OR approved_plan_id IN ${plans})`;
+      const messages = `(SELECT id FROM contact_messages WHERE email LIKE '%@${EMAIL_DOMAIN}')`;
       await tx.$executeRawUnsafe(`ALTER TABLE audit_logs NO FORCE ROW LEVEL SECURITY`);
       await tx.$executeRawUnsafe(
         `DELETE FROM audit_logs WHERE school_id IN ${schools} OR actor_user_id IN ${users}
            OR (entity_type = 'user' AND entity_id IN (SELECT id::text FROM users WHERE email LIKE '%@${EMAIL_DOMAIN}'))
            OR (entity_type = 'plan' AND entity_id IN (SELECT id::text FROM plans WHERE name LIKE '${PLAN_PREFIX}%'))
            OR details->>'email' LIKE '%@${EMAIL_DOMAIN}'
-           OR (entity_type = 'notification' AND entity_id IN (SELECT id::text FROM notifications WHERE created_by_id IN ${users}))`,
+           OR (entity_type = 'notification' AND entity_id IN (SELECT id::text FROM notifications WHERE created_by_id IN ${users}))
+           OR (entity_type = 'request' AND entity_id IN (SELECT id::text FROM ${requests} r))
+           OR (entity_type = 'contact_message' AND entity_id IN (SELECT id::text FROM ${messages} m))`,
       );
       await tx.$executeRawUnsafe(`ALTER TABLE audit_logs FORCE ROW LEVEL SECURITY`);
       await tx.$executeRawUnsafe(`DELETE FROM notifications WHERE school_id IN ${schools} OR created_by_id IN ${users}`);
+      await tx.$executeRawUnsafe(
+        `DELETE FROM email_outbox WHERE request_id IN ${requests} OR contact_message_id IN ${messages} OR to_address LIKE '%@${EMAIL_DOMAIN}'`,
+      );
+      await tx.$executeRawUnsafe(`DELETE FROM subscription_requests WHERE id IN ${requests}`);
+      await tx.$executeRawUnsafe(`DELETE FROM contact_messages WHERE id IN ${messages}`);
       for (const t of ["notification_reads", "attendance", "student_photos", "students", "class_groups", "payments", "subscriptions"]) {
         const exists = await tx.$queryRawUnsafe<{ e: boolean }[]>(`SELECT to_regclass('${t}') IS NOT NULL AS e`);
         if (exists[0].e) await tx.$executeRawUnsafe(`DELETE FROM ${t} WHERE school_id IN ${schools}`);

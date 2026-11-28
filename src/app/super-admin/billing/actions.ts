@@ -22,7 +22,7 @@ import { dateOnlyToDb, dbToDateOnly, startOfDayInZone, todayInZone } from "@/lib
 //  Plans
 // ---------------------------------------------------------------------
 
-const PLAN_FIELDS = ["name", "description", "storageLimitMb", "price", "currency", "billingPeriod"] as const;
+const PLAN_FIELDS = ["name", "description", "storageLimitMb", "price", "currency", "billingPeriod", "studentLimit", "features", "sortOrder"] as const;
 
 export async function savePlan(_prev: FormState, formData: FormData): Promise<FormState> {
   const user = await requireSuperAdmin();
@@ -40,6 +40,9 @@ export async function savePlan(_prev: FormState, formData: FormData): Promise<Fo
     priceMinor: p.price,
     currency: p.currency,
     billingPeriod: p.billingPeriod,
+    studentLimit: p.studentLimit,
+    features: p.features,
+    sortOrder: p.sortOrder,
   };
   const ip = await getClientIp();
 
@@ -60,7 +63,7 @@ export async function savePlan(_prev: FormState, formData: FormData): Promise<Fo
         actorUserId: user.id,
         entityType: "plan",
         entityId: plan.id,
-        details: { name: p.name, storageLimitMb: p.storageLimitMb, priceMinor: p.price, currency: p.currency, period: p.billingPeriod },
+        details: { name: p.name, storageLimitMb: p.storageLimitMb, studentLimit: p.studentLimit, priceMinor: p.price, currency: p.currency, period: p.billingPeriod, features: p.features.length },
         ipAddress: ip,
       });
       return "ok" as const;
@@ -148,13 +151,14 @@ export async function assignPlan(_prev: FormState, formData: FormData): Promise<
     if (endsAt <= now) return { error: "The end date is already in the past.", fieldErrors: { endsOn: ["Must be in the future."] } };
 
     const closed = await closeCurrent(tx, schoolId, now);
-    // Price and storage limit are COPIED, so later plan edits don't change this customer.
+    // Price and limits are COPIED, so later plan edits don't change this customer.
     const sub = await tx.subscription.create({
       data: {
         schoolId,
         planId: plan.id,
         status: input.status,
         storageLimitBytes: plan.storageLimitBytes,
+        studentLimit: plan.studentLimit,
         priceMinor: plan.priceMinor,
         currency: plan.currency,
         startsAt,

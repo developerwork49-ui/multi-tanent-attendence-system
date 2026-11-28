@@ -5,7 +5,7 @@ import { requireSuperAdmin } from "@/lib/auth/dal";
 import { platformDb } from "@/lib/db";
 import { PLATFORM_TIME_ZONE } from "@/lib/platform";
 import { PageSkeleton } from "@/components/page-skeleton";
-import { Badge, ButtonLink, Card, CardHeader, EmptyState, MoreLink, PageHeader, Stat, StatGrid, StatusBadge, formatDate, formatDateTime, linkClass, rowLink, type Tone } from "@/components/ui";
+import { Alert, Badge, ButtonLink, Card, CardHeader, EmptyState, MoreLink, PageHeader, Stat, StatGrid, StatusBadge, formatDate, formatDateTime, linkClass, rowLink, type Tone } from "@/components/ui";
 import type { Tx } from "@/lib/db";
 import { daysLeft, isCurrent } from "@/lib/billing";
 import { formatBytes } from "@/lib/format";
@@ -58,6 +58,9 @@ const ACTION_LABELS: Record<string, string> = {
   "settings.update": "Platform settings changed",
   "notification.send": "Notification sent",
   "notification.delete": "Notification deleted",
+  "request.create": "School request received",
+  "contact.handled": "Contact message handled",
+  "contact.reopened": "Contact message reopened",
 };
 
 async function Dashboard() {
@@ -86,8 +89,12 @@ async function Dashboard() {
       }),
     ]);
     const count = (s: "ACTIVE" | "INACTIVE") => byStatus.find((r) => r.status === s)?._count._all ?? 0;
-    const attention = await needsAttention(tx);
-    return { active: count("ACTIVE"), inactive: count("INACTIVE"), students, admins, recentSchools, activity, attention };
+    const [attention, newRequests, newMessages] = await Promise.all([
+      needsAttention(tx),
+      tx.subscriptionRequest.count({ where: { status: { in: ["PENDING_REVIEW", "PAYMENT_SUBMITTED"] } } }),
+      tx.contactMessage.count({ where: { isHandled: false } }),
+    ]);
+    return { active: count("ACTIVE"), inactive: count("INACTIVE"), students, admins, recentSchools, activity, attention, newRequests, newMessages };
   });
 
   const totalSchools = data.active + data.inactive;
@@ -100,6 +107,29 @@ async function Dashboard() {
         title="Dashboard"
         actions={<ButtonLink href="/super-admin/schools/new">New school</ButtonLink>}
       />
+
+      {(data.newRequests > 0 || data.newMessages > 0) && (
+        <div className="mb-6">
+          <Alert tone="warning" title="Waiting for you">
+            {data.newRequests > 0 && (
+              <>
+                {data.newRequests} school request{data.newRequests === 1 ? "" : "s"} to review.{" "}
+                <Link href="/super-admin/requests" className={linkClass}>
+                  Open requests
+                </Link>{" "}
+              </>
+            )}
+            {data.newMessages > 0 && (
+              <>
+                {data.newMessages} new contact message{data.newMessages === 1 ? "" : "s"}.{" "}
+                <Link href="/super-admin/requests?tab=messages" className={linkClass}>
+                  Read messages
+                </Link>
+              </>
+            )}
+          </Alert>
+        </div>
+      )}
 
       <StatGrid cols="grid-cols-2 lg:grid-cols-4">
         <Stat label="Schools" value={totalSchools.toLocaleString("en-US")} hint={`${data.active} active · ${data.inactive} inactive`} />

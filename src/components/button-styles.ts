@@ -8,13 +8,20 @@ export const buttonStyles = {
   dangerOutline: "bg-white text-red-600 shadow-xs ring-1 ring-inset ring-zinc-300 hover:bg-red-50 hover:ring-red-300",
   success: "bg-emerald-600 text-white shadow-xs hover:bg-emerald-500 active:bg-emerald-700",
   ghost: "text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900",
+  /** Outlined button for dark (black) sections. */
+  inverse: "text-white ring-1 ring-inset ring-zinc-700 hover:bg-zinc-900",
 } as const;
 
 export type ButtonVariant = keyof typeof buttonStyles;
 
-export const buttonBase =
-  "inline-flex h-9 select-none items-center justify-center gap-2 whitespace-nowrap rounded-md px-3.5 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:pointer-events-none disabled:opacity-50";
+export type ButtonSize = "md" | "lg";
 
-export function buttonClass(variant: ButtonVariant = "primary", className = "") {
-  return `${buttonBase} ${buttonStyles[variant]} ${className}`;
+/** Sizes are separate from the base so a page never has to override h-/px- classes. */
+const buttonSizes: Record<ButtonSize, string> = { md: "h-9 px-3.5", lg: "h-10 px-5" };
+
+export const buttonBase =
+  "inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:pointer-events-none disabled:opacity-50";
+
+export function buttonClass(variant: ButtonVariant = "primary", className = "", size: ButtonSize = "md") {
+  return `${buttonBase} ${buttonSizes[size]} ${buttonStyles[variant]} ${className}`;
 }

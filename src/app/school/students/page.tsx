@@ -8,7 +8,7 @@ import { toId } from "@/lib/form";
 import { one, pageParam, withQuery } from "@/lib/params";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { StudentPhoto } from "@/components/student-photo";
-import { Alert, Badge, Button, ButtonLink, Card, EmptyState, filterBar, inputClass, PageHeader, Pagination, subtleLink, tbodyRow, td, th, theadRow, inputBase } from "@/components/ui";
+import { Alert, Badge, Button, ButtonLink, Card, EmptyState, filterBar, PageHeader, Pagination, subtleLink, tbodyRow, td, th, theadRow, inputBase } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Students" };
 

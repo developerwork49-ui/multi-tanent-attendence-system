@@ -2,6 +2,9 @@ import { z } from "zod";
 import { isDateOnly } from "@/lib/dates";
 import { parseMoneyToMinor } from "@/lib/billing";
 
+export const MAX_FEATURES = 20;
+export const MAX_FEATURE_LENGTH = 150;
+
 const money = (label: string, allowZero: boolean) =>
   z
     .string()
@@ -39,6 +42,46 @@ export const planSchema = z.object({
   price: money("a price", true),
   currency,
   billingPeriod: z.enum(["MONTHLY", "QUARTERLY", "YEARLY"], { error: "Choose a billing period." }),
+  /** Empty = unlimited students. */
+  studentLimit: z
+    .string()
+    .trim()
+    .transform((v, ctx) => {
+      if (v === "") return null;
+      const n = Number(v.replace(/,/g, ""));
+      if (!Number.isInteger(n) || n < 1 || n > 1_000_000) {
+        ctx.addIssue({ code: "custom", message: "Enter a whole number of students (1 or more), or leave empty for unlimited." });
+        return z.NEVER;
+      }
+      return n;
+    }),
+  /** One feature per line; empty lines are ignored. */
+  features: z
+    .string()
+    .transform((v) =>
+      v
+        .split(/\r?\n/)
+        .map((line) => line.trim().replace(/^[-•*]\s*/, ""))
+        .filter(Boolean),
+    )
+    .pipe(
+      z
+        .array(z.string().max(MAX_FEATURE_LENGTH, `Each feature must be at most ${MAX_FEATURE_LENGTH} characters.`))
+        .max(MAX_FEATURES, `At most ${MAX_FEATURES} features.`),
+    ),
+  /** Position on the pricing page; empty = 0. */
+  sortOrder: z
+    .string()
+    .trim()
+    .transform((v, ctx) => {
+      if (v === "") return 0;
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < -999 || n > 999) {
+        ctx.addIssue({ code: "custom", message: "Use a whole number between -999 and 999." });
+        return z.NEVER;
+      }
+      return n;
+    }),
 });
 
 export const assignPlanSchema = z

@@ -41,6 +41,11 @@ Forgot a password? `npm run reset-password` (asks for the email and a new hidden
 
 | Path | Who | What |
 | --- | --- | --- |
+| `/`, `/pricing`, `/how-it-works`, `/about`, `/contact` | Anyone | Public website. Pricing shows the active plans from the database |
+| `/request?plan=<id>` | Anyone | Registration request form for a plan |
+| `/request/status/<token>` | Customer | Private status link for a request (only the token's hash is stored) |
+| `/super-admin/requests` | Super Admin | New school requests and contact-form messages |
+| `/super-admin/emails` | Super Admin | Email outbox (no email service connected yet: emails stay queued here) |
 | `/super-admin` | Super Admin | Dashboard, "needs attention" list, recent activity |
 | `/super-admin/schools` | Super Admin | Create/edit schools, School Admins, subscription, payments |
 | `/super-admin/plans`, `/subscriptions`, `/payments`, `/storage` | Super Admin | Billing and storage overview |
@@ -59,9 +64,12 @@ Forgot a password? `npm run reset-password` (asks for the email and a new hidden
 - **Storage quota** = the school's custom quota, otherwise its current plan's limit. When it is full, or there is no active plan, new students, imports and photos are blocked. **Taking attendance is never blocked.**
 - **Students are never deleted once they have attendance history.** Deactivate them instead.
 - Imports are all-or-nothing and are re-checked on import, even after a preview.
+- **Plans** define a storage limit, an optional student limit and a list of features. Subscriptions copy the limits when they start, so later plan edits never change an existing customer. Retired plans are hidden from the website.
+- **The public website runs with its own database role (`public`)**: it can read active plans, add a new-school request (and read back only the request whose status token it presents) and add a contact message. Nothing else. Forms have a hidden honeypot field and limits of 5 submissions per IP address per hour (and 3 requests per email address per day).
+- **Requests never activate anything by themselves.** A Super Admin reviews each request first.
 - Photos are resized in the browser and stored in the database (`student_photos`), so no extra file storage service is needed.
 
 ## Not done yet
 
 - Deployment: Vercel, plus a separate non-owner database role for the running app (see the project notes).
-- Email notifications (needs an email service account; messages are currently shown inside the app only).
+- Email delivery (Resend, once a sending domain exists). Until then every email is kept in the outbox at `/super-admin/emails`. Set `APP_URL` (e.g. `https://your-domain.com`) so links inside emails point to the right address.

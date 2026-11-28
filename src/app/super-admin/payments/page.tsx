@@ -11,7 +11,7 @@ import { dateOnlyToDb, dbToDateOnly, isMonth, monthLabel, shiftMonth, todayInZon
 import { PLATFORM_TIME_ZONE } from "@/lib/platform";
 import type { Prisma } from "@/generated/prisma/client";
 import { PageSkeleton } from "@/components/page-skeleton";
-import { Button, Card, EmptyState, filterBar, inputClass, PageHeader, Pagination, Stat, subtleLink, td, th, theadRow, StatGrid, inputBase } from "@/components/ui";
+import { Button, Card, EmptyState, filterBar, PageHeader, Pagination, Stat, subtleLink, td, th, theadRow, StatGrid, inputBase } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Payments" };
 

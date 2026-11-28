@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { getCurrentUser, homePathFor } from "@/lib/auth/dal";
@@ -30,6 +31,11 @@ export default function LoginPage() {
         </div>
 
         <p className="mt-6 text-center text-xs text-zinc-500">Secure sign-in · Each school’s data is kept separate</p>
+        <p className="mt-3 text-center text-sm">
+          <Link href="/" className="text-zinc-500 transition-colors hover:text-zinc-950">
+            <span aria-hidden>←</span> Back to website
+          </Link>
+        </p>
       </div>
     </main>
   );

@@ -38,6 +38,9 @@ async function Content({ params }: PageProps<"/super-admin/plans/[id]">) {
           price: minorToInput(plan.priceMinor),
           currency: plan.currency,
           billingPeriod: plan.billingPeriod,
+          studentLimit: plan.studentLimit === null ? "" : String(plan.studentLimit),
+          features: plan.features.join("\n"),
+          sortOrder: String(plan.sortOrder),
         }}
       />
     </>

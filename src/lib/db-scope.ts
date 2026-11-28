@@ -9,6 +9,7 @@ import type { Prisma, PrismaClient } from "@/generated/prisma/client";
  *
  *   withSchoolScope(db, schoolId, tx => ...)   School Admin: own school only
  *   withPlatformScope(db, tx => ...)           Super Admin: whole platform
+ *   withPublicScope(db, tx => ...)             Anonymous website visitors
  *   withSystemScope(db, tx => ...)             Login/session internals ONLY
  *
  * Using the plain client outside a scope returns no rows (fails closed).
@@ -21,11 +22,19 @@ import type { Prisma, PrismaClient } from "@/generated/prisma/client";
  */
 
 export type Tx = Prisma.TransactionClient;
-type Role = "school_admin" | "super_admin" | "system";
+type Role = "school_admin" | "super_admin" | "system" | "public";
 
 type ScopeOptions = {
   /** Max run time in ms (default 10 s). Raise for big jobs like imports. */
   timeout?: number;
+};
+
+type PublicScopeOptions = ScopeOptions & {
+  /**
+   * SHA-256 hash of a private request status-link token. The database
+   * then lets this public request read back that one request only.
+   */
+  requestTokenHash?: string;
 };
 
 async function runScoped<T>(
@@ -33,12 +42,15 @@ async function runScoped<T>(
   role: Role,
   schoolId: number | null,
   fn: (tx: Tx) => Promise<T>,
-  options?: ScopeOptions,
+  options?: PublicScopeOptions,
 ): Promise<T> {
+  const tokenHash = options?.requestTokenHash ?? "";
+  if (tokenHash && !/^[0-9a-f]{64}$/.test(tokenHash)) throw new Error("runScoped: invalid token hash");
   return db.$transaction(
     async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.role', ${role}, true),
-                                  set_config('app.school_id', ${schoolId === null ? "" : String(schoolId)}, true)`;
+                                  set_config('app.school_id', ${schoolId === null ? "" : String(schoolId)}, true),
+                                  set_config('app.request_token_hash', ${tokenHash}, true)`;
       return fn(tx);
     },
     { timeout: options?.timeout ?? 10_000, maxWait: 5_000 },
@@ -63,6 +75,19 @@ export function withPlatformScope<T>(
   options?: ScopeOptions,
 ): Promise<T> {
   return runScoped(db, "super_admin", null, fn, options);
+}
+
+/**
+ * Anonymous visitors of the public website. The database lets this scope
+ * read active plans, add a new-school request (and read back only the one
+ * whose status token it presents) and add a contact message. Nothing else.
+ */
+export function withPublicScope<T>(
+  db: PrismaClient,
+  fn: (tx: Tx) => Promise<T>,
+  options?: PublicScopeOptions,
+): Promise<T> {
+  return runScoped(db, "public", null, fn, options);
 }
 
 /**

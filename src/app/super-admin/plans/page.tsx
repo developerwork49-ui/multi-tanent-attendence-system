@@ -7,7 +7,7 @@ import { formatBytes, formatMoney } from "@/lib/format";
 import { PERIOD_LABEL } from "@/lib/billing";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { ActionButton } from "@/components/action-button";
-import { Alert, Badge, ButtonLink, Card, EmptyState, PageHeader, td, th, theadRow } from "@/components/ui";
+import { Alert, Badge, ButtonLink, Card, EmptyState, PageHeader, rowLink, td, th, theadRow } from "@/components/ui";
 import { setPlanActive } from "../billing/actions";
 
 export const metadata: Metadata = { title: "Plans" };
@@ -17,8 +17,15 @@ export default function PlansPage({ searchParams }: PageProps<"/super-admin/plan
     <>
       <PageHeader
         title="Plans"
-        description="Subscription plans you offer to schools. Each plan sets a storage limit and a price."
-        actions={<ButtonLink href="/super-admin/plans/new">+ New plan</ButtonLink>}
+        description="Subscription plans you offer to schools. Available plans are shown on the public pricing page."
+        actions={
+          <>
+            <ButtonLink href="/pricing" variant="secondary" target="_blank">
+              View pricing page
+            </ButtonLink>
+            <ButtonLink href="/super-admin/plans/new">New plan</ButtonLink>
+          </>
+        }
       />
       <Suspense fallback={<PageSkeleton />}>
         <PlansList searchParams={searchParams} />
@@ -32,7 +39,7 @@ async function PlansList({ searchParams }: { searchParams: PageProps<"/super-adm
   const saved = (await searchParams).saved === "1";
   const plans = await platformDb(user, (tx) =>
     tx.plan.findMany({
-      orderBy: [{ isActive: "desc" }, { storageLimitBytes: "asc" }, { name: "asc" }],
+      orderBy: [{ isActive: "desc" }, { sortOrder: "asc" }, { priceMinor: "asc" }, { name: "asc" }],
       include: { _count: { select: { subscriptions: { where: { status: { in: ["ACTIVE", "TRIAL"] } } } } } },
     }),
   );
@@ -56,6 +63,7 @@ async function PlansList({ searchParams }: { searchParams: PageProps<"/super-adm
                 <tr className={theadRow}>
                   <th scope="col" className={th}>Plan</th>
                   <th scope="col" className={th}>Storage</th>
+                  <th scope="col" className={th}>Students</th>
                   <th scope="col" className={th}>Price</th>
                   <th scope="col" className={`${th} text-right`}>Current schools</th>
                   <th scope="col" className={th}>Status</th>
@@ -66,12 +74,16 @@ async function PlansList({ searchParams }: { searchParams: PageProps<"/super-adm
                 {plans.map((p) => (
                   <tr key={p.id}>
                     <td className={td}>
-                      <Link href={`/super-admin/plans/${p.id}`} className="font-medium text-zinc-900 transition-colors hover:underline underline-offset-4">
+                      <Link href={`/super-admin/plans/${p.id}`} className={rowLink}>
                         {p.name}
                       </Link>
-                      {p.description && <div className="max-w-xs truncate text-xs text-zinc-500">{p.description}</div>}
+                      <div className="max-w-xs truncate text-xs text-zinc-500">
+                        {p.features.length} feature{p.features.length === 1 ? "" : "s"}
+                        {p.description && ` · ${p.description}`}
+                      </div>
                     </td>
                     <td className={`${td} whitespace-nowrap`}>{formatBytes(p.storageLimitBytes)}</td>
+                    <td className={`${td} whitespace-nowrap tabular-nums`}>{p.studentLimit === null ? "Unlimited" : p.studentLimit.toLocaleString("en-US")}</td>
                     <td className={`${td} whitespace-nowrap`}>
                       {formatMoney(p.priceMinor, p.currency)} <span className="text-zinc-500">/ {PERIOD_LABEL[p.billingPeriod].toLowerCase()}</span>
                     </td>
@@ -98,7 +110,7 @@ async function PlansList({ searchParams }: { searchParams: PageProps<"/super-adm
         )}
       </Card>
       <p className="text-xs text-zinc-500">
-        Retired plans can no longer be chosen for new subscriptions. Schools already on them are not affected.
+        Retired plans are hidden from the pricing page and can no longer be chosen for new subscriptions. Schools already on them are not affected.
       </p>
     </div>
   );

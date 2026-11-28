@@ -6,7 +6,7 @@ import { requireSuperAdmin } from "@/lib/auth/dal";
 import { platformDb } from "@/lib/db";
 import { PLATFORM_TIME_ZONE } from "@/lib/platform";
 import { PageSkeleton } from "@/components/page-skeleton";
-import { Button, ButtonLink, Card, EmptyState, PageHeader, Pagination, StatusBadge, filterBar, formatDate, inputClass, rowLink, subtleLink, tbodyRow, td, th, theadRow, inputBase } from "@/components/ui";
+import { Button, ButtonLink, Card, EmptyState, PageHeader, Pagination, StatusBadge, filterBar, formatDate, rowLink, subtleLink, tbodyRow, td, th, theadRow, inputBase } from "@/components/ui";
 import { icons } from "@/components/icons";
 
 export const metadata: Metadata = { title: "Schools" };

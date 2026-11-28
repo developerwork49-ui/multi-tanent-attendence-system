@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { scanQr } from "./actions";
 import type { ScanResult, ScannedStudent } from "./types";
-import { Alert, Button, inputClass, inputBase } from "@/components/ui";
+import { Alert, Button, inputBase } from "@/components/ui";
 import { icons } from "@/components/icons";
 import { initials } from "@/lib/students";
 

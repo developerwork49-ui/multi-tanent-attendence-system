@@ -58,7 +58,7 @@ async function SchoolDetail({ params, searchParams }: PageProps<"/super-admin/sc
     });
     if (!school) return null;
     const [plans, storage] = await Promise.all([
-      tx.plan.findMany({ where: { isActive: true }, orderBy: { storageLimitBytes: "asc" } }),
+      tx.plan.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { priceMinor: "asc" }] }),
       storageStatus(tx, school.id),
     ]);
     return { school, plans, storage };
@@ -210,7 +210,7 @@ async function SchoolDetail({ params, searchParams }: PageProps<"/super-admin/sc
                   </div>
                   <dd className="text-zinc-600">
                     {formatMoney(current.priceMinor, current.currency)} / {PERIOD_LABEL[current.plan.billingPeriod].toLowerCase()} ·{" "}
-                    {formatBytes(current.storageLimitBytes)}
+                    {formatBytes(current.storageLimitBytes)} · {current.studentLimit === null ? "unlimited" : current.studentLimit.toLocaleString("en-US")} students
                   </dd>
                   <dd className="text-zinc-600">
                     {formatDate(current.startsAt, school.timezone)} → {formatDate(current.endsAt, school.timezone)}
@@ -228,7 +228,7 @@ async function SchoolDetail({ params, searchParams }: PageProps<"/super-admin/sc
                 hasCurrent={!!current}
                 plans={plans.map((p) => ({
                   id: p.id,
-                  label: `${p.name} — ${formatBytes(p.storageLimitBytes)}, ${formatMoney(p.priceMinor, p.currency)} / ${PERIOD_LABEL[p.billingPeriod].toLowerCase()}`,
+                  label: `${p.name} — ${formatBytes(p.storageLimitBytes)}, ${p.studentLimit === null ? "unlimited" : p.studentLimit.toLocaleString("en-US")} students, ${formatMoney(p.priceMinor, p.currency)} / ${PERIOD_LABEL[p.billingPeriod].toLowerCase()}`,
                 }))}
               />
               {current && (

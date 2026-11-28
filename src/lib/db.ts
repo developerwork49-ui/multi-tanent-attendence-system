@@ -3,6 +3,7 @@ import { io } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import {
   withPlatformScope,
+  withPublicScope,
   withSchoolScope,
   withSystemScope,
   type Tx,
@@ -53,7 +54,16 @@ export async function platformDb<T>(
   return withPlatformScope(prisma, fn, options);
 }
 
-/** Internal plumbing only (login, sessions, audit). Not for user-requested data. */
+/**
+ * Public website (no login): active plans, submitting a request or contact
+ * message, and reading one request by its private status-link token hash.
+ */
+export async function publicDb<T>(fn: (tx: Tx) => Promise<T>, options?: Options & { requestTokenHash?: string }) {
+  await io();
+  return withPublicScope(prisma, fn, options);
+}
+
+/** Internal plumbing only (login, sessions, audit, outgoing email). Not for user-requested data. */
 export async function systemDb<T>(fn: (tx: Tx) => Promise<T>, options?: Options) {
   await io();
   return withSystemScope(prisma, fn, options);

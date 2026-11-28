@@ -128,6 +128,7 @@ model School {
   studentPhotos     StudentPhoto[]
   notifications     Notification[]
   notificationReads NotificationRead[]
+  requests          SubscriptionRequest[]
 
   @@map("schools")
 }
@@ -156,13 +157,14 @@ model User {
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  school            School?            @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  school            School?               @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   recordedPayments  Payment[]
   markedAttendance  Attendance[]
   sentNotifications Notification[]
   notificationReads NotificationRead[]
   auditLogs         AuditLog[]
   sessions          Session[]
+  reviewedRequests  SubscriptionRequest[]
 
   /// Lets other tables link to "this admin of this school" (tenant-safe).
   @@unique([schoolId, id])
@@ -181,14 +183,22 @@ model Plan {
   /// ISO 4217 currency code, e.g. "PKR", "USD".
   currency          String        @db.Char(3)
   billingPeriod     BillingPeriod @map("billing_period")
+  /// Maximum number of active students (null = unlimited).
+  studentLimit      Int?          @map("student_limit")
+  /// Bullet points shown on the public pricing page, in order.
+  features          String[]      @default([]) @db.VarChar(200)
+  /// Position on the pricing page (lower numbers first).
+  sortOrder         Int           @default(0) @map("sort_order")
   /// Inactive plans stay attached to existing subscriptions but can't be
-  /// chosen for new ones.
+  /// chosen for new ones, and are hidden from the public pricing page.
   isActive          Boolean       @default(true) @map("is_active")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  subscriptions Subscription[]
+  subscriptions    Subscription[]
+  requests         SubscriptionRequest[] @relation("RequestedPlan")
+  approvedRequests SubscriptionRequest[] @relation("ApprovedPlan")
 
   @@map("plans")
 }
@@ -205,6 +215,8 @@ model Subscription {
   status   SubscriptionStatus
 
   storageLimitBytes BigInt @map("storage_limit_bytes")
+  /// Copied from the plan like the storage limit (null = unlimited).
+  studentLimit      Int?   @map("student_limit")
   priceMinor        Int    @map("price_minor")
   currency          String @db.Char(3)
 
@@ -465,4 +477,134 @@ model NotificationRead {
   @@id([notificationId, userId])
   @@index([schoolId, userId])
   @@map("notification_reads")
+}
+
+// ---------------------------------------------------------------------
+//  Public website: plan requests, contact messages, email outbox
+// ---------------------------------------------------------------------
+
+enum RequestType {
+  /// A new school asking to join (from the public website).
+  NEW_SCHOOL
+  /// An existing school asking for a different plan.
+  UPGRADE
+
+  @@map("request_type")
+}
+
+enum RequestStatus {
+  PENDING_REVIEW
+  AWAITING_PAYMENT
+  PAYMENT_SUBMITTED
+  COMPLETED
+  REJECTED
+  CANCELLED
+
+  @@map("request_status")
+}
+
+/// A request for a plan: a new school registering from the public
+/// website, or an existing school asking to upgrade. Submitting a request
+/// never activates anything; the Super Admin reviews it first.
+model SubscriptionRequest {
+  id              Int           @id @default(autoincrement())
+  type            RequestType
+  status          RequestStatus @default(PENDING_REVIEW)
+  /// Set for upgrades, and for new schools once they are activated.
+  schoolId        Int?          @map("school_id")
+  requestedPlanId Int           @map("requested_plan_id")
+  /// The plan the Super Admin actually approved (may differ from the request).
+  approvedPlanId  Int?          @map("approved_plan_id")
+
+  schoolName       String  @map("school_name") @db.VarChar(200)
+  contactName      String  @map("contact_name") @db.VarChar(200)
+  /// Always stored lowercase (CHECK constraint).
+  email            String  @db.VarChar(254)
+  phone            String  @db.VarChar(40)
+  city             String? @db.VarChar(100)
+  expectedStudents Int?    @map("expected_students")
+  message          String? @db.VarChar(2000)
+
+  /// SHA-256 (hex) of the private status-link token. The token itself is
+  /// never stored, so a leaked database cannot be used to open the links.
+  statusTokenHash String  @unique @map("status_token_hash") @db.Char(64)
+  ipAddress       String? @map("ip_address") @db.VarChar(45)
+
+  reviewedById Int?      @map("reviewed_by_id")
+  reviewedAt   DateTime? @map("reviewed_at") @db.Timestamptz(3)
+  decisionNote String?   @map("decision_note") @db.VarChar(1000)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school        School?       @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  requestedPlan Plan          @relation("RequestedPlan", fields: [requestedPlanId], references: [id], onDelete: Restrict)
+  approvedPlan  Plan?         @relation("ApprovedPlan", fields: [approvedPlanId], references: [id], onDelete: Restrict)
+  reviewedBy    User?         @relation(fields: [reviewedById], references: [id], onDelete: SetNull)
+  emails        EmailOutbox[]
+
+  @@index([status, createdAt])
+  @@index([schoolId])
+  @@index([ipAddress, createdAt])
+  @@index([email, createdAt])
+  @@map("subscription_requests")
+}
+
+/// A message sent through the public website's contact form.
+model ContactMessage {
+  /// Random UUID created by the app (the public website may add rows but
+  /// never read them back, so it cannot rely on a generated id).
+  id         String   @id @db.Uuid
+  name       String   @db.VarChar(200)
+  /// Always stored lowercase (CHECK constraint).
+  email      String   @db.VarChar(254)
+  phone      String?  @db.VarChar(40)
+  schoolName String?  @map("school_name") @db.VarChar(200)
+  message    String   @db.VarChar(4000)
+  ipAddress  String?  @map("ip_address") @db.VarChar(45)
+  /// Ticked by the Super Admin once handled.
+  isHandled  Boolean  @default(false) @map("is_handled")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  emails EmailOutbox[]
+
+  @@index([createdAt])
+  @@index([ipAddress, createdAt])
+  @@map("contact_messages")
+}
+
+enum EmailStatus {
+  /// Waiting to be sent (also: no email service connected yet).
+  QUEUED
+  SENT
+  FAILED
+
+  @@map("email_status")
+}
+
+/// Every email the platform wants to send. Until an email service is
+/// connected, messages stay QUEUED here and the Super Admin can read them.
+model EmailOutbox {
+  id               Int         @id @default(autoincrement())
+  /// Always stored lowercase (CHECK constraint).
+  toAddress        String      @map("to_address") @db.VarChar(254)
+  subject          String      @db.VarChar(200)
+  body             String      @db.VarChar(20000)
+  /// What triggered it, e.g. "request.received", "request.admin_alert".
+  kind             String      @db.VarChar(60)
+  status           EmailStatus @default(QUEUED)
+  attempts         Int         @default(0)
+  lastError        String?     @map("last_error") @db.VarChar(1000)
+  requestId        Int?        @map("request_id")
+  contactMessageId String?     @map("contact_message_id") @db.Uuid
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  sentAt           DateTime?   @map("sent_at") @db.Timestamptz(3)
+
+  request        SubscriptionRequest? @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  contactMessage ContactMessage?      @relation(fields: [contactMessageId], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@index([requestId])
+  @@index([contactMessageId])
+  @@map("email_outbox")
 }

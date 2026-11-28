@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
 import { icons, type IconName } from "@/components/icons";
-import { buttonClass, type ButtonVariant } from "@/components/button-styles";
+import { buttonClass, type ButtonSize, type ButtonVariant } from "@/components/button-styles";
 
 /*
  * Shared building blocks: every screen uses these, so the whole product
@@ -9,7 +9,7 @@ import { buttonClass, type ButtonVariant } from "@/components/button-styles";
  * no animation library; they work in Server and Client Components alike.
  */
 
-export { buttonClass, type ButtonVariant };
+export { buttonClass, type ButtonSize, type ButtonVariant };
 
 // ---------------------------------------------------------------------
 //  Page structure
@@ -89,12 +89,14 @@ export function Crumbs({ items }: { items: [string, string?][] }) {
 //  Buttons and links
 // ---------------------------------------------------------------------
 
-export function Button({ variant = "primary", className = "", ...props }: ComponentProps<"button"> & { variant?: ButtonVariant }) {
-  return <button className={buttonClass(variant, className)} {...props} />;
+type ButtonLook = { variant?: ButtonVariant; size?: ButtonSize };
+
+export function Button({ variant = "primary", size = "md", className = "", ...props }: ComponentProps<"button"> & ButtonLook) {
+  return <button className={buttonClass(variant, className, size)} {...props} />;
 }
 
-export function ButtonLink({ variant = "primary", className = "", ...props }: ComponentProps<typeof Link> & { variant?: ButtonVariant }) {
-  return <Link className={buttonClass(variant, className)} {...props} />;
+export function ButtonLink({ variant = "primary", size = "md", className = "", ...props }: ComponentProps<typeof Link> & ButtonLook) {
+  return <Link className={buttonClass(variant, className, size)} {...props} />;
 }
 
 /** Inline text link inside sentences. */

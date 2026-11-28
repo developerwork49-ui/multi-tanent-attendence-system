@@ -10,7 +10,7 @@ import { qrSvg } from "@/lib/qr";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { PrintButton } from "@/components/print-button";
 import { StudentCard } from "@/components/student-card";
-import { Button, Card, EmptyState, inputClass, PageHeader, Pagination, subtleLink, inputBase } from "@/components/ui";
+import { Button, Card, EmptyState, PageHeader, Pagination, subtleLink, inputBase } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Print cards" };
 

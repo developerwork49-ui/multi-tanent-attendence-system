@@ -50,7 +50,7 @@ function NavList({ items, badges, label, pathname }: { items: NavItem[]; badges?
             <Icon width={16} height={16} className={active ? "text-zinc-900" : "text-zinc-400"} />
             <span>{item.label}</span>
             {badge > 0 && (
-              <span className="ml-auto rounded bg-zinc-900 px-1.5 py-px text-[11px] font-medium tabular-nums text-white" aria-label={`${badge} unread`}>
+              <span className="ml-auto rounded bg-zinc-900 px-1.5 py-px text-[11px] font-medium tabular-nums text-white" aria-label={`${badge} new`}>
                 {badge > 99 ? "99+" : badge}
               </span>
             )}

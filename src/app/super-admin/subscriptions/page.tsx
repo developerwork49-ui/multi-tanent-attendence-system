@@ -9,7 +9,7 @@ import { PLATFORM_TIME_ZONE } from "@/lib/platform";
 import type { Prisma } from "@/generated/prisma/client";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { SubscriptionBadge } from "@/components/billing-ui";
-import { Alert, Button, Card, EmptyState, filterBar, formatDate, inputClass, PageHeader, Pagination, td, th, theadRow, inputBase } from "@/components/ui";
+import { Alert, Button, Card, EmptyState, filterBar, formatDate, PageHeader, Pagination, td, th, theadRow, inputBase } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Subscriptions" };
 

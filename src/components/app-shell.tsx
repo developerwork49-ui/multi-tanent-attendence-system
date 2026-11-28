@@ -20,7 +20,7 @@ export function AppShell({ nav, user, panelLabel, children }: { nav: ReactNode; 
     <div className="flex flex-1 flex-col bg-white lg:flex-row">
       <aside className="sticky top-0 z-30 flex flex-col border-b border-zinc-200 bg-zinc-50 lg:fixed lg:inset-y-0 lg:left-0 lg:w-60 lg:border-b-0 lg:border-r print:hidden">
         <div className="flex items-center gap-2.5 px-4 py-3 lg:px-4 lg:pb-5 lg:pt-4">
-          <Link href="/" className="shrink-0" aria-label="Home">
+          <Link href="/dashboard" className="shrink-0" aria-label="Dashboard">
             <LogoMark size={28} />
           </Link>
           <div className="min-w-0 flex-1 leading-tight">

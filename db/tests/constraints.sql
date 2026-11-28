@@ -324,6 +324,94 @@ SELECT pg_temp.expect_count('System can read sessions (for login checks)', $q$SE
 SELECT pg_temp.expect_count('Even system cannot delete audit entries',
   $q$WITH d AS (DELETE FROM audit_logs WHERE action LIKE 'test.%' RETURNING 1) SELECT count(*) FROM d$q$, 0);
 
+\echo '--- Phase 15: plans, requests, contact messages, outbox ---'
+SELECT pg_temp.act_as('system');
+INSERT INTO plans (id, name, storage_limit_bytes, price_minor, currency, billing_period, student_limit, features, is_active, updated_at) VALUES
+  (9002, 'Test Retired Plan', 1048576, 100000, 'PKR', 'MONTHLY', 100, ARRAY['Old feature'], false, now());
+SELECT pg_temp.expect_fail('Plan student limit of 0',
+  $q$UPDATE plans SET student_limit = 0 WHERE id = 9001$q$);
+SELECT pg_temp.expect_fail('Plan with 21 features',
+  $q$UPDATE plans SET features = array_fill('x'::varchar, ARRAY[21]) WHERE id = 9001$q$);
+SELECT pg_temp.expect_fail('Plan features set to NULL',
+  $q$UPDATE plans SET features = NULL WHERE id = 9001$q$);
+SELECT pg_temp.expect_fail('Request email with capitals',
+  $q$INSERT INTO subscription_requests (type, requested_plan_id, school_name, contact_name, email, phone, status_token_hash, updated_at)
+     VALUES ('NEW_SCHOOL', 9001, 'S', 'C', 'Boss@X.com', '0300', repeat('d', 64), now())$q$);
+SELECT pg_temp.expect_fail('Request token that is not a SHA-256 hash',
+  $q$INSERT INTO subscription_requests (type, requested_plan_id, school_name, contact_name, email, phone, status_token_hash, updated_at)
+     VALUES ('NEW_SCHOOL', 9001, 'S', 'C', 'b@x.com', '0300', repeat('z', 64), now())$q$);
+SELECT pg_temp.expect_fail('Upgrade request without a school',
+  $q$INSERT INTO subscription_requests (type, requested_plan_id, school_name, contact_name, email, phone, status_token_hash, updated_at)
+     VALUES ('UPGRADE', 9001, 'S', 'C', 'b@x.com', '0300', repeat('d', 64), now())$q$);
+-- A request (made by the system) for the retired plan, token hash 'e...e'.
+INSERT INTO subscription_requests (id, type, requested_plan_id, school_name, contact_name, email, phone, status_token_hash, updated_at)
+  VALUES (9001, 'NEW_SCHOOL', 9002, 'Old School', 'C', 'old@x.com', '0300', repeat('e', 64), now());
+
+\echo '--- RLS: public website (anonymous visitors) ---'
+SELECT pg_temp.act_as('public');
+SELECT set_config('app.request_token_hash', '', true);
+SELECT pg_temp.expect_count('Public sees active plans only',           'SELECT count(*) FROM plans WHERE id IN (9001, 9002)', 1);
+SELECT pg_temp.expect_count('Public sees no schools',                  'SELECT count(*) FROM schools', 0);
+SELECT pg_temp.expect_count('Public sees no users',                    'SELECT count(*) FROM users', 0);
+SELECT pg_temp.expect_count('Public sees no students',                 'SELECT count(*) FROM students', 0);
+SELECT pg_temp.expect_count('Public sees no subscriptions',            'SELECT count(*) FROM subscriptions', 0);
+SELECT pg_temp.expect_count('Public sees no sessions',                 'SELECT count(*) FROM sessions', 0);
+SELECT pg_temp.expect_count('Public sees no requests without a token', 'SELECT count(*) FROM subscription_requests', 0);
+SELECT pg_temp.expect_ok('Public sends a request for an active plan',
+  $q$INSERT INTO subscription_requests (id, type, requested_plan_id, school_name, contact_name, email, phone, status_token_hash, updated_at)
+     VALUES (9002, 'NEW_SCHOOL', 9001, 'New School', 'C', 'new@x.com', '0300', repeat('f', 64), now())$q$);
+SELECT pg_temp.expect_fail('Public request for a retired plan',
+  $q$INSERT INTO subscription_requests (type, requested_plan_id, school_name, contact_name, email, phone, status_token_hash, updated_at)
+     VALUES ('NEW_SCHOOL', 9002, 'S', 'C', 'p1@x.com', '0300', repeat('1', 64), now())$q$);
+SELECT pg_temp.expect_fail('Public request that is already approved',
+  $q$INSERT INTO subscription_requests (type, status, requested_plan_id, school_name, contact_name, email, phone, status_token_hash, updated_at)
+     VALUES ('NEW_SCHOOL', 'AWAITING_PAYMENT', 9001, 'S', 'C', 'p2@x.com', '0300', repeat('2', 64), now())$q$);
+SELECT pg_temp.expect_fail('Public request linked to an existing school',
+  $q$INSERT INTO subscription_requests (type, school_id, requested_plan_id, school_name, contact_name, email, phone, status_token_hash, updated_at)
+     VALUES ('NEW_SCHOOL', 9001, 9001, 'S', 'C', 'p3@x.com', '0300', repeat('3', 64), now())$q$);
+SELECT pg_temp.expect_fail('Public request choosing its own approved plan',
+  $q$INSERT INTO subscription_requests (type, requested_plan_id, approved_plan_id, school_name, contact_name, email, phone, status_token_hash, updated_at)
+     VALUES ('NEW_SCHOOL', 9001, 9001, 'S', 'C', 'p4@x.com', '0300', repeat('4', 64), now())$q$);
+SELECT pg_temp.expect_count('Public cannot change a request',
+  $q$WITH u AS (UPDATE subscription_requests SET status = 'COMPLETED' WHERE id = 9002 RETURNING 1) SELECT count(*) FROM u$q$, 0);
+SELECT pg_temp.expect_count('Public cannot delete a request',
+  $q$WITH d AS (DELETE FROM subscription_requests WHERE id = 9002 RETURNING 1) SELECT count(*) FROM d$q$, 0);
+SELECT set_config('app.request_token_hash', repeat('f', 64), true);
+SELECT pg_temp.expect_count('With its token: sees that one request', 'SELECT count(*) FROM subscription_requests', 1);
+SELECT pg_temp.expect_count('...and still only active plans',         'SELECT count(*) FROM plans WHERE id IN (9001, 9002)', 1);
+SELECT set_config('app.request_token_hash', repeat('e', 64), true);
+SELECT pg_temp.expect_count('Other token: sees only that request',     'SELECT count(*) FROM subscription_requests WHERE id = 9001', 1);
+SELECT pg_temp.expect_count('Token holder sees the retired plan of their request', 'SELECT count(*) FROM plans WHERE id = 9002', 1);
+SELECT set_config('app.request_token_hash', repeat('0', 64), true);
+SELECT pg_temp.expect_count('Unknown token: sees nothing',             'SELECT count(*) FROM subscription_requests', 0);
+SELECT set_config('app.request_token_hash', '', true);
+SELECT pg_temp.expect_ok('Public sends a contact message',
+  $q$INSERT INTO contact_messages (id, name, email, message) VALUES ('00000000-0000-0000-0000-000000009001', 'Visitor', 'v@x.com', 'Hello there')$q$);
+SELECT pg_temp.expect_count('Public cannot read contact messages', 'SELECT count(*) FROM contact_messages', 0);
+SELECT pg_temp.expect_fail('Public cannot mark its message handled',
+  $q$INSERT INTO contact_messages (id, name, email, message, is_handled) VALUES ('00000000-0000-0000-0000-000000009002', 'V', 'v@x.com', 'Hello there', true)$q$);
+SELECT pg_temp.expect_fail('Public cannot queue an email',
+  $q$INSERT INTO email_outbox (to_address, subject, body, kind) VALUES ('a@x.com', 's', 'b', 'k')$q$);
+SELECT pg_temp.expect_count('Public cannot read the outbox', 'SELECT count(*) FROM email_outbox', 0);
+SELECT pg_temp.expect_fail('Public cannot write the audit log',
+  $q$INSERT INTO audit_logs (action) VALUES ('test.public')$q$);
+
+\echo '--- RLS: School Admin cannot see platform requests ---'
+SELECT pg_temp.act_as('school_admin', '9001');
+SELECT pg_temp.expect_count('School Admin sees no requests',         'SELECT count(*) FROM subscription_requests', 0);
+SELECT pg_temp.expect_count('School Admin sees no contact messages', 'SELECT count(*) FROM contact_messages', 0);
+SELECT pg_temp.expect_count('School Admin sees no outbox',           'SELECT count(*) FROM email_outbox', 0);
+
+\echo '--- Super Admin and system: requests, messages, outbox ---'
+SELECT pg_temp.act_as('super_admin');
+SELECT pg_temp.expect_count('Super Admin sees both test requests', 'SELECT count(*) FROM subscription_requests WHERE id IN (9001, 9002)', 2);
+SELECT pg_temp.expect_count('Super Admin sees the contact message', $q$SELECT count(*) FROM contact_messages WHERE email = 'v@x.com'$q$, 1);
+SELECT pg_temp.act_as('system');
+SELECT pg_temp.expect_ok('System queues an email for a request',
+  $q$INSERT INTO email_outbox (to_address, subject, body, kind, request_id) VALUES ('new@x.com', 's', 'b', 'request.received', 9002)$q$);
+SELECT pg_temp.expect_fail('Outbox address with capitals',
+  $q$INSERT INTO email_outbox (to_address, subject, body, kind) VALUES ('A@X.com', 's', 'b', 'k')$q$);
+
 -- Stop with an error if any check failed.
 DO $$
 DECLARE n int;
