@@ -16,22 +16,28 @@ test("students and classes (Phase 6)", async (t) => {
   let studentId = 0;
   const code = `S-${uid()}`;
 
-  await t.test("classes: add, duplicate (any case), rename", async () => {
-    const r = await a.action("/school/classes", "saveClass", [undefined, new Form({ name: "Grade 5 - A", sortOrder: "5" })]);
+  await t.test("classes and sections: add, duplicate (any case), rename", async () => {
+    const r = await a.action("/school/classes", "saveClass", [undefined, new Form({ grade: "Grade 5", section: "A", sortOrder: "5" })]);
     assert.match(JSON.stringify(r.result), /added/);
-    const dup = await a.action("/school/classes", "saveClass", [undefined, new Form({ name: "grade 5 - a", sortOrder: "" })]);
+    const dup = await a.action("/school/classes", "saveClass", [undefined, new Form({ grade: "grade 5", section: "a", sortOrder: "" })]);
     assert.match(JSON.stringify(dup.result), /already exists/);
-    classId = (await sys((tx) => tx.classGroup.findFirstOrThrow({ where: { schoolId: school.id } }))).id;
-    await a.action("/school/classes", "saveClass", [undefined, new Form({ classId: String(classId), name: "Grade 5 A", sortOrder: "1" })]);
-    assert.equal((await sys((tx) => tx.classGroup.findUniqueOrThrow({ where: { id: classId } }))).name, "Grade 5 A");
+    const row = await sys((tx) => tx.classGroup.findFirstOrThrow({ where: { schoolId: school.id } }));
+    classId = row.id;
+    assert.deepEqual([row.name, row.grade, row.section], ["Grade 5 - A", "Grade 5", "A"]);
+    const bad = await a.action("/school/classes", "saveClass", [undefined, new Form({ grade: "", section: "A", sortOrder: "" })]);
+    assert.match(JSON.stringify(bad.result), /Enter a class name/);
+    await a.action("/school/classes", "saveClass", [undefined, new Form({ classId: String(classId), grade: "Grade 5 A", section: "", sortOrder: "1" })]);
+    const renamed = await sys((tx) => tx.classGroup.findUniqueOrThrow({ where: { id: classId } }));
+    assert.equal(renamed.name, "Grade 5 A");
+    assert.equal(renamed.section, null);
     // The same name is fine in another school.
-    const r2 = await b.action("/school/classes", "saveClass", [undefined, new Form({ name: "Grade 5 A", sortOrder: "" })]);
+    const r2 = await b.action("/school/classes", "saveClass", [undefined, new Form({ grade: "Grade 5 A", section: "", sortOrder: "" })]);
     assert.match(JSON.stringify(r2.result), /added/);
   });
 
   await t.test("add student: validation, success, duplicate ID", async () => {
     const bad = await a.action("/school/students/new", "createStudent", [undefined, new Form({ studentCode: "", fullName: "x", classGroupId: "" })]);
-    assert.match(JSON.stringify(bad.result), /Enter the student ID/);
+    assert.match(JSON.stringify(bad.result), /Enter the GR number/);
     const ok = await a.action("/school/students/new", "createStudent", [undefined, new Form({ studentCode: code, fullName: "  Ali   Raza ", classGroupId: String(classId) })]);
     assert.match(ok.redirect ?? "", /\/school\/students\/\d+\?created=1/);
     const s = await sys((tx) => tx.student.findFirstOrThrow({ where: { schoolId: school.id, studentCode: code } }));

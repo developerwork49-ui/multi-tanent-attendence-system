@@ -69,6 +69,14 @@ enum PaymentMethod {
   @@map("payment_method")
 }
 
+enum StudentGender {
+  MALE
+  FEMALE
+  OTHER
+
+  @@map("student_gender")
+}
+
 enum StudentStatus {
   ACTIVE
   INACTIVE
@@ -130,6 +138,8 @@ model School {
   notificationReads  NotificationRead[]
   requests           SubscriptionRequest[]
   paymentSubmissions PaymentSubmission[]
+  teachers           Teacher[]
+  settings           SchoolSettings?
 
   @@map("schools")
 }
@@ -274,11 +284,18 @@ model Payment {
 //  School level (each row belongs to exactly one school)
 // ---------------------------------------------------------------------
 
-/// A class, section or group, e.g. "Grade 5 - A".
+/// A class section students belong to, e.g. grade "Grade 5" + section "A".
+/// `name` is the full display name ("Grade 5 - A", or just "Grade 5" when
+/// the class has no sections); a CHECK constraint keeps it equal to
+/// grade + section, so registers, cards and imports can keep using it.
 model ClassGroup {
   id        Int     @id @default(autoincrement())
   schoolId  Int     @map("school_id")
   name      String  @db.VarChar(100)
+  /// The class / grade, e.g. "Grade 5".
+  grade     String  @db.VarChar(100)
+  /// The section within the class, e.g. "A" (null = no sections).
+  section   String? @db.VarChar(50)
   sortOrder Int     @default(0) @map("sort_order")
   isActive  Boolean @default(true) @map("is_active")
 
@@ -287,21 +304,29 @@ model ClassGroup {
 
   school   School    @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   students Student[]
+  teachers Teacher[]
 
   @@unique([schoolId, name])
   @@unique([schoolId, id])
+  @@index([schoolId, grade])
   @@map("class_groups")
 }
 
 model Student {
-  id           Int           @id @default(autoincrement())
-  schoolId     Int           @map("school_id")
+  id            Int            @id @default(autoincrement())
+  schoolId      Int            @map("school_id")
   /// The school's own student ID / admission number (shown on the card).
   /// Unique within the school.
-  studentCode  String        @map("student_code") @db.VarChar(50)
-  fullName     String        @map("full_name") @db.VarChar(200)
-  classGroupId Int?          @map("class_group_id")
-  status       StudentStatus @default(ACTIVE)
+  studentCode   String         @map("student_code") @db.VarChar(50)
+  fullName      String         @map("full_name") @db.VarChar(200)
+  classGroupId  Int?           @map("class_group_id")
+  status        StudentStatus  @default(ACTIVE)
+  /// Roll number within the class section (unique there when set).
+  rollNo        String?        @map("roll_no") @db.VarChar(20)
+  guardianName  String?        @map("guardian_name") @db.VarChar(200)
+  guardianPhone String?        @map("guardian_phone") @db.VarChar(40)
+  gender        StudentGender?
+  dateOfBirth   DateTime?      @map("date_of_birth") @db.Date
 
   /// Location of the optional photo in file storage (not the image itself).
   photoKey   String? @map("photo_key") @db.VarChar(300)
@@ -561,17 +586,21 @@ model SubscriptionRequest {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  school        School?             @relation(fields: [schoolId], references: [id], onDelete: Restrict)
-  requestedPlan Plan                @relation("RequestedPlan", fields: [requestedPlanId], references: [id], onDelete: Restrict)
-  approvedPlan  Plan?               @relation("ApprovedPlan", fields: [approvedPlanId], references: [id], onDelete: Restrict)
-  reviewedBy    User?               @relation("RequestReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
-  requestedBy   User?               @relation("RequestRequester", fields: [requestedById], references: [id], onDelete: SetNull)
-  adminUser     User?               @relation("RequestAdmin", fields: [adminUserId], references: [id], onDelete: SetNull)
+  school         School?             @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  requestedPlan  Plan                @relation("RequestedPlan", fields: [requestedPlanId], references: [id], onDelete: Restrict)
+  approvedPlan   Plan?               @relation("ApprovedPlan", fields: [approvedPlanId], references: [id], onDelete: Restrict)
+  reviewedBy     User?               @relation("RequestReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  requestedBy    User?               @relation("RequestRequester", fields: [requestedById], references: [id], onDelete: SetNull)
+  adminUser      User?               @relation("RequestAdmin", fields: [adminUserId], references: [id], onDelete: SetNull)
   /// Composite link: the subscription must belong to the SAME school.
-  subscription  Subscription?       @relation(fields: [schoolId, subscriptionId], references: [schoolId, id], onDelete: Restrict)
-  emails        EmailOutbox[]
-  payments      PaymentSubmission[]
+  subscription   Subscription?       @relation(fields: [schoolId, subscriptionId], references: [schoolId, id], onDelete: Restrict)
+  emails         EmailOutbox[]
+  payments       PaymentSubmission[]
+  /// Same payments, via the tenant-safe (request, school) link.
+  schoolPayments PaymentSubmission[] @relation("PaymentRequestSchool")
 
+  /// Lets payment submissions point at "this request of this school".
+  @@unique([id, schoolId])
   @@index([status, createdAt])
   @@index([schoolId])
   @@index([ipAddress, createdAt])
@@ -681,14 +710,77 @@ model PaymentSubmission {
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  request     SubscriptionRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
-  school      School?             @relation(fields: [schoolId], references: [id], onDelete: Restrict)
-  submittedBy User?               @relation("PaymentSubmitter", fields: [submittedById], references: [id], onDelete: SetNull)
-  reviewedBy  User?               @relation("PaymentReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
-  payment     Payment?            @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  request         SubscriptionRequest  @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  school          School?              @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  submittedBy     User?                @relation("PaymentSubmitter", fields: [submittedById], references: [id], onDelete: SetNull)
+  reviewedBy      User?                @relation("PaymentReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  payment         Payment?             @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  /// Composite link: for upgrades, the request must belong to the SAME school.
+  requestOfSchool SubscriptionRequest? @relation("PaymentRequestSchool", fields: [requestId, schoolId], references: [id, schoolId], onDelete: Restrict, onUpdate: NoAction, map: "payment_submissions_request_school_fkey")
 
   @@index([requestId, status])
   @@index([schoolId])
   @@index([status, createdAt])
   @@map("payment_submissions")
+}
+
+// ---------------------------------------------------------------------
+//  School Admin: teachers and school settings
+// ---------------------------------------------------------------------
+
+model Teacher {
+  id            Int       @id @default(autoincrement())
+  schoolId      Int       @map("school_id")
+  fullName      String    @map("full_name") @db.VarChar(200)
+  /// The school's own staff number (unique within the school when set).
+  employeeCode  String?   @map("employee_code") @db.VarChar(50)
+  phone         String?   @db.VarChar(40)
+  /// Always stored lowercase (CHECK constraint).
+  email         String?   @db.VarChar(254)
+  subjects      String?   @db.VarChar(300)
+  qualification String?   @db.VarChar(200)
+  /// Class section this teacher is the class teacher of (optional).
+  classGroupId  Int?      @map("class_group_id")
+  joinedOn      DateTime? @map("joined_on") @db.Date
+  isActive      Boolean   @default(true) @map("is_active")
+  notes         String?   @db.VarChar(1000)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school     School      @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  /// Composite link: the class must belong to the SAME school.
+  classGroup ClassGroup? @relation(fields: [schoolId, classGroupId], references: [schoolId, id], onDelete: Restrict)
+
+  @@unique([schoolId, employeeCode])
+  @@index([schoolId, fullName])
+  @@map("teachers")
+}
+
+/// Settings a School Admin manages for their own school (kept apart from
+/// the platform-controlled `schools` row, so the database can let School
+/// Admins edit these without touching plan, quota or status).
+model SchoolSettings {
+  schoolId      Int     @id @map("school_id")
+  /// School profile (printed on reports; shown to staff).
+  principalName String? @map("principal_name") @db.VarChar(200)
+  phone         String? @db.VarChar(40)
+  email         String? @db.VarChar(254)
+  address       String? @db.VarChar(500)
+  website       String? @db.VarChar(200)
+
+  /// Attendance window in minutes after midnight, school time (null = no window).
+  attendanceStartMinute Int? @map("attendance_start_minute") @db.SmallInt
+  attendanceEndMinute   Int? @map("attendance_end_minute") @db.SmallInt
+  /// After the end time, scans still count as Present (late) for this long.
+  graceMinutes          Int  @default(30) @map("grace_minutes") @db.SmallInt
+  /// School days as a bit mask: bit 0 = Sunday ... bit 6 = Saturday (127 = every day,
+  /// i.e. no restriction until the School Admin sets the school days).
+  workingDays           Int  @default(127) @map("working_days") @db.SmallInt
+
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+
+  @@map("school_settings")
 }

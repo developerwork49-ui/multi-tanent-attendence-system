@@ -61,9 +61,9 @@ SELECT pg_temp.act_as('system');
 INSERT INTO schools (id, name, slug, timezone, updated_at) VALUES
   (9001, 'Test School A', 'test-school-a', 'Asia/Karachi', now()),
   (9002, 'Test School B', 'test-school-b', 'Asia/Karachi', now());
-INSERT INTO class_groups (id, school_id, name, updated_at) VALUES
-  (9001, 9001, 'Grade 1', now()),
-  (9002, 9002, 'Grade 1', now());
+INSERT INTO class_groups (id, school_id, name, grade, updated_at) VALUES
+  (9001, 9001, 'Grade 1', 'Grade 1', now()),
+  (9002, 9002, 'Grade 1', 'Grade 1', now());
 INSERT INTO students (id, school_id, student_code, full_name, class_group_id, qr_token, updated_at) VALUES
   (9001, 9001, 'A-001', 'Student A', 9001, 'tokenAAAAAAAAAAAAAAAAA', now()),
   (9002, 9002, 'B-001', 'Student B', 9002, 'tokenBBBBBBBBBBBBBBBBBB', now());
@@ -433,6 +433,9 @@ SELECT pg_temp.expect_fail('Payment proof that is not an image or PDF',
 SELECT pg_temp.expect_fail('Payment proof size that does not match the file',
   $q$INSERT INTO payment_submissions (request_id, amount_minor, currency, method, reference, paid_on, proof_content_type, proof_bytes, proof_data)
      VALUES (9002, 100, 'PKR', 'BANK_TRANSFER', 'R', '2026-11-01', 'image/png', 99, '\x89504e47')$q$);
+SELECT pg_temp.expect_fail('Payment proof file without its size and type',
+  $q$INSERT INTO payment_submissions (request_id, amount_minor, currency, method, reference, paid_on, proof_data)
+     VALUES (9002, 100, 'PKR', 'BANK_TRANSFER', 'R', '2026-11-01', '\x89504e47')$q$);
 SELECT pg_temp.expect_fail('Zero payment amount',
   $q$INSERT INTO payment_submissions (request_id, amount_minor, currency, method, reference, paid_on) VALUES (9002, 0, 'PKR', 'CASH', 'R', '2026-11-01')$q$);
 SELECT pg_temp.expect_fail('Approved submission without a ledger payment',
@@ -482,6 +485,47 @@ SELECT pg_temp.expect_count('School B sees none of School A''s requests or payme
   'SELECT (SELECT count(*) FROM subscription_requests) + (SELECT count(*) FROM payment_submissions)', 0);
 SELECT pg_temp.act_as('super_admin');
 SELECT pg_temp.expect_count('Super Admin sees all test payments', 'SELECT count(*) FROM payment_submissions WHERE id IN (9001, 9002)', 2);
+
+\echo '--- Phase 18: classes and sections, roll numbers, teachers, school settings ---'
+SELECT pg_temp.act_as('system');
+SELECT pg_temp.expect_ok('Section A of Grade 1',
+  $q$INSERT INTO class_groups (id, school_id, name, grade, section, updated_at) VALUES (9003, 9001, 'Grade 1 - A', 'Grade 1', 'A', now())$q$);
+SELECT pg_temp.expect_fail('Class name that does not match grade + section',
+  $q$INSERT INTO class_groups (school_id, name, grade, section, updated_at) VALUES (9001, 'Grade 1 - B', 'Grade 1', 'C', now())$q$);
+SELECT pg_temp.expect_fail('Empty section name',
+  $q$INSERT INTO class_groups (school_id, name, grade, section, updated_at) VALUES (9001, 'Grade 2 - ', 'Grade 2', '', now())$q$);
+UPDATE students SET class_group_id = 9003, roll_no = '7' WHERE id = 9001;
+SELECT pg_temp.expect_fail('Same roll number twice in one section',
+  $q$INSERT INTO students (school_id, student_code, full_name, class_group_id, roll_no, qr_token, updated_at) VALUES (9001, 'A-RN', 'Roll Clash', 9003, '7', 'tokenRRRRRRRRRRRRRRRRRR', now())$q$);
+SELECT pg_temp.expect_ok('Same roll number in another section is fine',
+  $q$INSERT INTO students (school_id, student_code, full_name, class_group_id, roll_no, qr_token, updated_at) VALUES (9001, 'A-RN2', 'Roll Elsewhere', 9001, '7', 'tokenSSSSSSSSSSSSSSSSSS', now())$q$);
+SELECT pg_temp.expect_fail('Teacher with a class of another school',
+  $q$INSERT INTO teachers (school_id, full_name, class_group_id, updated_at) VALUES (9001, 'Wrong Class', 9002, now())$q$);
+INSERT INTO teachers (id, school_id, full_name, employee_code, class_group_id, updated_at) VALUES (9001, 9001, 'Teacher A', 'T-1', 9003, now()), (9002, 9002, 'Teacher B', 'T-1', NULL, now());
+SELECT pg_temp.expect_fail('Same staff number twice in one school',
+  $q$INSERT INTO teachers (school_id, full_name, employee_code, updated_at) VALUES (9001, 'Copy', 'T-1', now())$q$);
+SELECT pg_temp.expect_fail('Attendance window ending before it starts',
+  $q$INSERT INTO school_settings (school_id, attendance_start_minute, attendance_end_minute, updated_at) VALUES (9001, 540, 480, now())$q$);
+SELECT pg_temp.expect_fail('Attendance window with only a start time',
+  $q$INSERT INTO school_settings (school_id, attendance_start_minute, updated_at) VALUES (9001, 480, now())$q$);
+SELECT pg_temp.expect_fail('No school days at all',
+  $q$INSERT INTO school_settings (school_id, working_days, updated_at) VALUES (9001, 0, now())$q$);
+INSERT INTO school_settings (school_id, attendance_start_minute, attendance_end_minute, updated_at) VALUES (9002, 480, 540, now());
+
+\echo '--- RLS: teachers and school settings ---'
+SELECT pg_temp.act_as('school_admin', '9001');
+SELECT pg_temp.expect_count('School A sees only its own teachers', 'SELECT count(*) FROM teachers', 1);
+SELECT pg_temp.expect_count('School A cannot see School B settings', 'SELECT count(*) FROM school_settings', 0);
+SELECT pg_temp.expect_ok('School A saves its own schedule',
+  $q$INSERT INTO school_settings (school_id, attendance_start_minute, attendance_end_minute, updated_at) VALUES (9001, 480, 540, now())$q$);
+SELECT pg_temp.expect_fail('School A writes School B settings',
+  $q$INSERT INTO school_settings (school_id, updated_at) VALUES (9002, now()) ON CONFLICT (school_id) DO UPDATE SET grace_minutes = 0$q$);
+SELECT pg_temp.expect_count('School A cannot change School B schedule',
+  $q$WITH u AS (UPDATE school_settings SET grace_minutes = 0 WHERE school_id = 9002 RETURNING 1) SELECT count(*) FROM u$q$, 0);
+SELECT pg_temp.expect_fail('School A adds a teacher to School B',
+  $q$INSERT INTO teachers (school_id, full_name, updated_at) VALUES (9002, 'Sneaky', now())$q$);
+SELECT pg_temp.act_as('public');
+SELECT pg_temp.expect_count('Public sees no teachers or settings', 'SELECT (SELECT count(*) FROM teachers) + (SELECT count(*) FROM school_settings)', 0);
 
 -- Stop with an error if any check failed.
 DO $$

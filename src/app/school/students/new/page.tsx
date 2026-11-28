@@ -7,7 +7,7 @@ import { one } from "@/lib/params";
 import { storageStatus } from "@/lib/storage";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { Alert, Card, Crumbs, PageHeader } from "@/components/ui";
-import { StudentForm } from "../_components/student-form";
+import { EMPTY_STUDENT, StudentForm } from "../_components/student-form";
 import { StorageNotice } from "@/components/storage-notice";
 import { StudentLimitNotice } from "@/components/student-limit-notice";
 import { studentCapacity } from "@/lib/student-limit";
@@ -40,7 +40,7 @@ async function Content({ searchParams }: { searchParams: PageProps<"/school/stud
       <StudentLimitNotice capacity={capacity} />
       <StorageNotice status={storage} />
       <Card className="p-5">
-        <StudentForm initial={{ studentCode: "", fullName: "", classGroupId: "" }} classes={classes} />
+        <StudentForm initial={EMPTY_STUDENT} classes={classes} />
       </Card>
     </div>
   );

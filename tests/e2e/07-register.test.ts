@@ -15,8 +15,10 @@ test("attendance register (Phase 10)", async (t) => {
   const month = today.slice(0, 7);
 
   const { classA, classB, ali, sara, bilal, gone } = await sys(async (tx) => {
-    const classA = await tx.classGroup.create({ data: { schoolId: school.id, name: `A-${uid()}` } });
-    const classB = await tx.classGroup.create({ data: { schoolId: school.id, name: `B-${uid()}` } });
+    const nameA = `A-${uid()}`;
+    const classA = await tx.classGroup.create({ data: { schoolId: school.id, name: nameA, grade: nameA } });
+    const nameB = `B-${uid()}`;
+    const classB = await tx.classGroup.create({ data: { schoolId: school.id, name: nameB, grade: nameB } });
     const mk = (fullName: string, classGroupId: number, status: "ACTIVE" | "INACTIVE" = "ACTIVE") =>
       tx.student.create({ data: { schoolId: school.id, studentCode: `R-${uid()}`, fullName, classGroupId, status, qrToken: newQrToken() } });
     return {
@@ -90,7 +92,7 @@ test("attendance register (Phase 10)", async (t) => {
     assert.equal(r.status, 200);
     assert.match(r.headers.get("content-disposition") ?? "", /attendance-.*\.csv/);
     const lines = r.html.replace(/^﻿/, "").trim().split("\r\n");
-    assert.ok(lines[0].startsWith("Student ID,Full Name,Class,Status,"));
+    assert.ok(lines[0].startsWith("GR No.,Full Name,Class,Status,"));
     assert.ok(lines[0].includes(today));
     const aliLine = lines.find((l) => l.includes("Ali Register"))!;
     assert.ok(aliLine.includes(",P,") || aliLine.includes(",P\r") || /,P,/.test(aliLine));

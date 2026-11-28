@@ -12,6 +12,7 @@ import type { ImportReport, ReportRow } from "@/lib/import-types";
 import { newQrToken } from "@/lib/students";
 import { NEW_STUDENT_BYTES, measureUsage, saveUsage, storageStatus } from "@/lib/storage";
 import { limitMessage, studentCapacity } from "@/lib/student-limit";
+import { classDisplayName, splitClassName } from "@/lib/classes";
 
 const PREVIEW_ROWS = 300;
 
@@ -29,8 +30,18 @@ async function planImport(tx: Tx, schoolId: number, rows: ParsedRow[], mode: "sk
     select: { id: true, studentCode: true, fullName: true, classGroup: { select: { name: true } } },
   });
   const byCode = new Map(existing.map((s) => [s.studentCode.toLowerCase(), s]));
-  const classes = await tx.classGroup.findMany({ select: { name: true } });
+  const classes = await tx.classGroup.findMany({ select: { id: true, name: true } });
   const known = new Set(classes.map((c) => c.name.toLowerCase()));
+  const classIdByName = new Map(classes.map((c) => [c.name.toLowerCase(), c.id]));
+  // Roll numbers already taken in existing classes (by students not in this file's updates).
+  const rollRows = valid.filter((r) => r.rollNo && r.className && classIdByName.has(r.className.toLowerCase()));
+  const takenRolls = rollRows.length
+    ? await tx.student.findMany({
+        where: { classGroupId: { in: [...new Set(rollRows.map((r) => classIdByName.get(r.className!.toLowerCase())!))] }, rollNo: { not: null } },
+        select: { id: true, studentCode: true, rollNo: true, classGroupId: true, fullName: true },
+      })
+    : [];
+  const rollOwner = new Map(takenRolls.map((t) => [`${t.classGroupId}|${t.rollNo!.toLowerCase()}`, t]));
   const newClasses = new Map<string, string>();
 
   const out: ReportRow[] = [];
@@ -42,6 +53,12 @@ async function planImport(tx: Tx, schoolId: number, rows: ParsedRow[], mode: "sk
     if (messages.length === 0 && r.className && !known.has(r.className.toLowerCase())) {
       if (createClasses) newClasses.set(r.className.toLowerCase(), r.className);
       else messages.push(`Class “${r.className}” does not exist. Add it on the Classes page or tick “create missing classes”.`);
+    }
+    if (messages.length === 0 && r.rollNo && r.className) {
+      const owner = rollOwner.get(`${classIdByName.get(r.className.toLowerCase())}|${r.rollNo.toLowerCase()}`);
+      if (owner && owner.studentCode.toLowerCase() !== r.studentCode.toLowerCase()) {
+        messages.push(`Roll No ${r.rollNo} is already used by ${owner.fullName} in ${r.className}.`);
+      }
     }
     if (messages.length === 0) {
       const match = byCode.get(r.studentCode.toLowerCase());
@@ -148,7 +165,8 @@ export async function importStudents(_prev: FormState, formData: FormData): Prom
 
         const classIds = new Map<string, number>();
         for (const name of plan.report.newClasses) {
-          await tx.classGroup.create({ data: { schoolId: user.school.id, name } });
+          const { grade, section } = splitClassName(name);
+          await tx.classGroup.create({ data: { schoolId: user.school.id, name: classDisplayName(grade, section), grade, section } });
         }
         for (const c of await tx.classGroup.findMany({ select: { id: true, name: true } })) classIds.set(c.name.toLowerCase(), c.id);
         const classOf = (r: ParsedRow) => (r.className ? (classIds.get(r.className.toLowerCase()) ?? null) : null);
@@ -160,6 +178,9 @@ export async function importStudents(_prev: FormState, formData: FormData): Prom
               studentCode: r.studentCode,
               fullName: r.fullName,
               classGroupId: classOf(r),
+              rollNo: r.rollNo,
+              guardianName: r.guardianName,
+              guardianPhone: r.guardianPhone,
               qrToken: newQrToken(),
             })),
           });
@@ -168,7 +189,14 @@ export async function importStudents(_prev: FormState, formData: FormData): Prom
           await tx.student.update({
             where: { id: u.id },
             // An empty Class cell keeps the student's current class.
-            data: { fullName: u.row.fullName, ...(u.row.className && { classGroupId: classOf(u.row) }) },
+            data: {
+              fullName: u.row.fullName,
+              ...(u.row.className && { classGroupId: classOf(u.row) }),
+              // Empty optional cells keep what is already saved.
+              ...(u.row.rollNo && { rollNo: u.row.rollNo }),
+              ...(u.row.guardianName && { guardianName: u.row.guardianName }),
+              ...(u.row.guardianPhone && { guardianPhone: u.row.guardianPhone }),
+            },
           });
         }
         await insertAudit(tx, {

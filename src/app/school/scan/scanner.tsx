@@ -286,6 +286,9 @@ const LABEL: Record<Shown["kind"], { title: string; short: string; box: string; 
   unknown: { title: "Card not recognised", short: "Unknown card", box: "border-red-300 bg-red-50", text: "text-red-700" },
   invalid: { title: "Not a student card", short: "Not a card", box: "border-red-300 bg-red-50", text: "text-red-700" },
   network: { title: "No connection", short: "Not saved", box: "border-red-300 bg-red-50", text: "text-red-700" },
+  early: { title: "Not open yet", short: "Too early", box: "border-amber-300 bg-amber-50", text: "text-amber-700" },
+  closed: { title: "Attendance closed", short: "Closed", box: "border-amber-300 bg-amber-50", text: "text-amber-700" },
+  dayoff: { title: "Not a school day", short: "Day off", box: "border-amber-300 bg-amber-50", text: "text-amber-700" },
 };
 
 const HELP: Record<Shown["kind"], string> = {
@@ -295,6 +298,9 @@ const HELP: Record<Shown["kind"], string> = {
   unknown: "This card is not valid for your school, or it was replaced by a new card.",
   invalid: "This QR code is not an attendance card from this system.",
   network: "The scan was NOT saved. Check the internet connection and scan again.",
+  early: "",
+  closed: "",
+  dayoff: "",
 };
 
 function ResultPanel({ r }: { r: Shown }) {
@@ -326,7 +332,7 @@ function ResultPanel({ r }: { r: Shown }) {
           </div>
         </div>
       ) : (
-        <p className="mt-2 text-sm text-zinc-700">{HELP[r.kind]}</p>
+        <p className="mt-2 text-sm text-zinc-700">{"message" in r ? r.message : HELP[r.kind]}</p>
       )}
       {s && HELP[r.kind] && <p className="mt-3 text-sm text-zinc-700">{HELP[r.kind]}</p>}
     </div>

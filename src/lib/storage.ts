@@ -45,7 +45,8 @@ export async function measureUsage(tx: Tx, schoolId: number): Promise<Usage> {
       (SELECT coalesce(sum(pg_column_size(s.*)), 0) FROM students s WHERE s.school_id = ${schoolId})::bigint AS students,
       (SELECT count(*) FROM students WHERE school_id = ${schoolId})::bigint AS student_rows,
       (SELECT count(*) FROM attendance WHERE school_id = ${schoolId})::bigint AS attendance_rows,
-      (SELECT coalesce(sum(pg_column_size(c.*)), 0) FROM class_groups c WHERE c.school_id = ${schoolId})::bigint AS classes,
+      ((SELECT coalesce(sum(pg_column_size(c.*)), 0) FROM class_groups c WHERE c.school_id = ${schoolId})
+        + (SELECT coalesce(sum(pg_column_size(t.*)), 0) FROM teachers t WHERE t.school_id = ${schoolId}))::bigint AS classes,
       (SELECT coalesce(sum(bytes), 0) FROM student_photos WHERE school_id = ${schoolId})::bigint AS photos`;
   const students = Number(row.students) + Number(row.student_rows) * STUDENT_OVERHEAD_BYTES;
   const attendance = Number(row.attendance_rows) * ATTENDANCE_ROW_BYTES;

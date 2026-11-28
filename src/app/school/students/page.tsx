@@ -49,7 +49,7 @@ async function List({ searchParams }: { searchParams: PageProps<"/school/student
     ...(status && { status }),
     ...(classId === "none" ? { classGroupId: null } : classId ? { classGroupId: classId } : {}),
     ...(q && {
-      OR: [{ fullName: { contains: q, mode: "insensitive" } }, { studentCode: { contains: q, mode: "insensitive" } }],
+      OR: [{ fullName: { contains: q, mode: "insensitive" } }, { studentCode: { contains: q, mode: "insensitive" } }, { rollNo: { equals: q, mode: "insensitive" } }],
     }),
   };
 
@@ -61,7 +61,7 @@ async function List({ searchParams }: { searchParams: PageProps<"/school/student
         orderBy: [{ fullName: "asc" }, { id: "asc" }],
         skip: (page - 1) * PAGE_SIZE,
         take: PAGE_SIZE,
-        select: { id: true, fullName: true, studentCode: true, status: true, photoKey: true, classGroup: { select: { name: true } } },
+        select: { id: true, fullName: true, studentCode: true, rollNo: true, status: true, photoKey: true, classGroup: { select: { name: true } } },
       }),
       tx.classGroup.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
       studentCapacity(tx, user.school.id),
@@ -79,7 +79,7 @@ async function List({ searchParams }: { searchParams: PageProps<"/school/student
         <form className={filterBar} role="search">
           <div className="min-w-48 flex-1">
             <label htmlFor="q" className="sr-only">Search</label>
-            <input id="q" name="q" type="search" defaultValue={q} placeholder="Search name or student ID…" className={`${inputBase} block w-full`} />
+            <input id="q" name="q" type="search" defaultValue={q} placeholder="Search name, GR No. or roll no.…" className={`${inputBase} block w-full`} />
           </div>
           <div>
             <label htmlFor="class" className="sr-only">Class</label>
@@ -120,7 +120,8 @@ async function List({ searchParams }: { searchParams: PageProps<"/school/student
               <thead>
                 <tr className={theadRow}>
                   <th scope="col" className={th}>Name</th>
-                  <th scope="col" className={th}>Student ID</th>
+                  <th scope="col" className={th}>GR No.</th>
+                  <th scope="col" className={th}>Roll</th>
                   <th scope="col" className={th}>Class</th>
                   <th scope="col" className={th}>Status</th>
                   <th scope="col" className={th}><span className="sr-only">Card</span></th>
@@ -136,6 +137,7 @@ async function List({ searchParams }: { searchParams: PageProps<"/school/student
                       </Link>
                     </td>
                     <td className={`${td} tabular-nums text-zinc-700`}>{s.studentCode}</td>
+                    <td className={`${td} tabular-nums text-zinc-500`}>{s.rollNo ?? "—"}</td>
                     <td className={`${td} text-zinc-600`}>{s.classGroup?.name ?? "—"}</td>
                     <td className={td}>{s.status === "ACTIVE" ? <Badge tone="green" dot>Active</Badge> : <Badge dot>Inactive</Badge>}</td>
                     <td className={`${td} text-right`}>

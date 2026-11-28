@@ -4,6 +4,8 @@ import { requireSchoolAdmin } from "@/lib/auth/dal";
 import { schoolDb } from "@/lib/db";
 import { dateOnlyToDb, todayInZone, timeInZone } from "@/lib/dates";
 import { tokenFromScan } from "@/lib/students";
+import { windowState } from "@/lib/attendance-window";
+import { getSchedule } from "@/lib/school-settings";
 import type { ScanResult } from "./types";
 
 /**
@@ -26,6 +28,11 @@ export async function scanQr(raw: string): Promise<ScanResult> {
   const today = todayInZone(tz);
 
   return schoolDb(user, async (tx) => {
+    // The school's attendance window decides whether scans count right now.
+    const w = windowState(await getSchedule(tx, user.school.id), tz);
+    if (w.kind === "before") return { kind: "early", message: `Attendance opens at ${w.opensAt}.` } as const;
+    if (w.kind === "closed") return { kind: "closed", message: `Attendance for today closed at ${w.closedAt}. The office can mark late arrivals in the register.` } as const;
+    if (w.kind === "dayoff") return { kind: "dayoff", message: "Today is not a school day in your attendance settings." } as const;
     const s = await tx.student.findUnique({
       where: { qrToken: token },
       select: { id: true, fullName: true, studentCode: true, status: true, photoKey: true, classGroup: { select: { name: true } } },

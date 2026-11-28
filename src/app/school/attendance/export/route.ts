@@ -19,7 +19,7 @@ export async function GET(req: Request) {
   const f = registerFilters(sp, today);
   const reg = await schoolDb(user, (tx) => loadRegister(tx, f, today, null), { timeout: 60_000 });
 
-  const header = ["Student ID", "Full Name", "Class", "Status", ...reg.days.map((d) => d.date), "Present", "Absent", "Present %"];
+  const header = ["GR No.", "Full Name", "Class", "Status", ...reg.days.map((d) => d.date), "Present", "Absent", "Present %"];
   const lines = [header.map(cell).join(",")];
   for (const r of reg.rows) {
     lines.push(

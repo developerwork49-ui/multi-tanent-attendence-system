@@ -9,6 +9,7 @@ import { insertAudit } from "@/lib/audit";
 import { getClientIp } from "@/lib/auth/session";
 import { invalid, readFields, toId, type FormState } from "@/lib/form";
 import { studentSchema } from "@/lib/validation/student";
+import { dateOnlyToDb } from "@/lib/dates";
 import { MAX_PHOTO_BYTES, newQrToken, sniffImageType } from "@/lib/students";
 import { NEW_STUDENT_BYTES, QuotaError, assertRoom, measureUsage, saveUsage } from "@/lib/storage";
 import { StudentLimitError, assertStudentRoom } from "@/lib/student-limit";
@@ -19,12 +20,24 @@ import { StudentLimitError, assertStudentRoom } from "@/lib/student-limit";
  * every other school's rows invisible and unwritable.
  */
 
-const FIELDS = ["studentCode", "fullName", "classGroupId"] as const;
+const FIELDS = ["studentCode", "fullName", "classGroupId", "rollNo", "guardianName", "guardianPhone", "gender", "dateOfBirth"] as const;
+
+type StudentInput = ReturnType<typeof studentSchema.parse>;
+
+/** Form values -> database columns (dates become DATE values). */
+function toData(input: StudentInput) {
+  return { ...input, dateOfBirth: input.dateOfBirth ? dateOnlyToDb(input.dateOfBirth) : null };
+}
+
+/** Readable message for a unique-rule clash reported by the database. */
+function clashMessage(error: Prisma.PrismaClientKnownRequestError): string {
+  return JSON.stringify(error.meta ?? {}).includes("roll_no") ? "This roll number is already used in this class." : "This GR number is already in use.";
+}
 
 /** Friendly checks shared by create and update. Returns an error state or null. */
 async function checkStudentInput(
   tx: Tx,
-  input: { studentCode: string; classGroupId: number | null },
+  input: { studentCode: string; classGroupId: number | null; rollNo: string | null },
   exceptId?: number,
 ): Promise<FormState | null> {
   const dup = await tx.student.findFirst({
@@ -32,8 +45,18 @@ async function checkStudentInput(
     select: { fullName: true },
   });
   if (dup) {
-    const msg = `This student ID is already used by ${dup.fullName}.`;
+    const msg = `This GR number is already used by ${dup.fullName}.`;
     return { error: msg, fieldErrors: { studentCode: [msg] } };
+  }
+  if (input.rollNo && input.classGroupId !== null) {
+    const same = await tx.student.findFirst({
+      where: { classGroupId: input.classGroupId, rollNo: { equals: input.rollNo, mode: "insensitive" }, ...(exceptId && { id: { not: exceptId } }) },
+      select: { fullName: true },
+    });
+    if (same) {
+      const msg = `Roll number ${input.rollNo} is already used by ${same.fullName} in this class.`;
+      return { error: msg, fieldErrors: { rollNo: [msg] } };
+    }
   }
   if (input.classGroupId !== null && !(await tx.classGroup.findUnique({ where: { id: input.classGroupId }, select: { id: true } }))) {
     return { error: "Choose a class from the list.", fieldErrors: { classGroupId: ["Choose a class from the list."] } };
@@ -62,7 +85,7 @@ export async function createStudent(_prev: FormState, formData: FormData): Promi
       await assertStudentRoom(tx, user.school.id, 1);
       await assertRoom(tx, user.school.id, NEW_STUDENT_BYTES);
       const s = await tx.student.create({
-        data: { schoolId: user.school.id, ...input, qrToken: newQrToken() },
+        data: { schoolId: user.school.id, ...toData(input), qrToken: newQrToken() },
         select: { id: true },
       });
       await insertAudit(tx, {
@@ -81,7 +104,7 @@ export async function createStudent(_prev: FormState, formData: FormData): Promi
   } catch (error) {
     if (error instanceof QuotaError || error instanceof StudentLimitError) return { error: error.message, values };
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      return { error: "This student ID is already in use.", fieldErrors: { studentCode: ["Already in use."] }, values };
+      return { error: clashMessage(error), values };
     }
     console.error("createStudent failed", error);
     return { error: "Something went wrong. Nothing was saved.", values };
@@ -106,9 +129,10 @@ export async function updateStudent(_prev: FormState, formData: FormData): Promi
       if (!before) return { error: "Student not found." } as FormState;
       const problem = await checkStudentInput(tx, input, studentId);
       if (problem) return problem;
-      await tx.student.update({ where: { id: studentId }, data: input });
+      await tx.student.update({ where: { id: studentId }, data: toData(input) });
       const changes: Record<string, [unknown, unknown]> = {};
-      for (const k of FIELDS) if (before[k] !== input[k]) changes[k] = [before[k], input[k]];
+      const was = { ...before, dateOfBirth: before.dateOfBirth ? before.dateOfBirth.toISOString().slice(0, 10) : null };
+      for (const k of FIELDS) if (was[k] !== input[k]) changes[k] = [was[k], input[k]];
       if (Object.keys(changes).length) {
         await insertAudit(tx, {
           action: "student.update",
@@ -125,7 +149,7 @@ export async function updateStudent(_prev: FormState, formData: FormData): Promi
     if (result) return { ...result, values };
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      return { error: "This student ID is already in use.", values };
+      return { error: clashMessage(error), values };
     }
     console.error("updateStudent failed", error);
     return { error: "Something went wrong. Nothing was saved.", values };

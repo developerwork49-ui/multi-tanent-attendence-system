@@ -3,9 +3,12 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { requireSchoolAdmin } from "@/lib/auth/dal";
 import { schoolDb } from "@/lib/db";
+import { studentMonths } from "@/lib/reports";
+import { percent } from "@/lib/format";
 import { toId } from "@/lib/form";
 import { one } from "@/lib/params";
-import { dbToDateOnly, dateOnlyLabel, timeInZone, todayInZone } from "@/lib/dates";
+import { dbToDateOnly, dateOnlyLabel, monthLabel, timeInZone, todayInZone } from "@/lib/dates";
+import Link from "next/link";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { StudentPhoto } from "@/components/student-photo";
 import { ActionButton } from "@/components/action-button";
@@ -38,7 +41,7 @@ async function Content({ params, searchParams }: PageProps<"/school/students/[id
       include: { classGroup: { select: { id: true, name: true } } },
     });
     if (!student) return null;
-    const [classes, recent, totals, monthPresent] = await Promise.all([
+    const [classes, recent, totals, monthPresent, months] = await Promise.all([
       tx.classGroup.findMany({
         where: { OR: [{ isActive: true }, { id: student.classGroupId ?? -1 }] },
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
@@ -47,11 +50,12 @@ async function Content({ params, searchParams }: PageProps<"/school/students/[id
       tx.attendance.findMany({ where: { studentId: id }, orderBy: { date: "desc" }, take: 10 }),
       tx.attendance.groupBy({ by: ["status"], where: { studentId: id }, _count: { _all: true } }),
       tx.attendance.count({ where: { studentId: id, status: "PRESENT", date: { gte: new Date(`${month}-01T00:00:00Z`) } } }),
+      studentMonths(tx, id, month, 6),
     ]);
-    return { student, classes, recent, totals, monthPresent };
+    return { student, classes, recent, totals, monthPresent, months };
   });
   if (!data) notFound();
-  const { student: s, classes, recent, totals, monthPresent } = data;
+  const { student: s, classes, recent, totals, monthPresent, months } = data;
   const count = (st: "PRESENT" | "ABSENT") => totals.find((t) => t.status === st)?._count._all ?? 0;
   const hasHistory = count("PRESENT") + count("ABSENT") > 0;
 
@@ -87,7 +91,16 @@ async function Content({ params, searchParams }: PageProps<"/school/students/[id
                 key={s.updatedAt.toISOString()}
                 studentId={s.id}
                 classes={classes}
-                initial={{ studentCode: s.studentCode, fullName: s.fullName, classGroupId: s.classGroupId ? String(s.classGroupId) : "" }}
+                initial={{
+                  studentCode: s.studentCode,
+                  fullName: s.fullName,
+                  classGroupId: s.classGroupId ? String(s.classGroupId) : "",
+                  rollNo: s.rollNo ?? "",
+                  guardianName: s.guardianName ?? "",
+                  guardianPhone: s.guardianPhone ?? "",
+                  gender: s.gender ?? "",
+                  dateOfBirth: s.dateOfBirth ? s.dateOfBirth.toISOString().slice(0, 10) : "",
+                }}
               />
             </div>
           </Card>
@@ -108,6 +121,31 @@ async function Content({ params, searchParams }: PageProps<"/school/students/[id
                 <dd className="mt-1 text-3xl font-semibold tracking-tight tabular-nums text-zinc-900">{count("ABSENT")}</dd>
               </div>
             </dl>
+            <table className="w-full border-b border-zinc-100 text-sm">
+              <caption className="sr-only">Monthly attendance</caption>
+              <thead>
+                <tr className="border-b border-zinc-100 bg-zinc-50 text-xs text-zinc-500">
+                  <th scope="col" className="px-5 py-2 text-left font-medium">Month</th>
+                  <th scope="col" className="px-3 py-2 text-right font-medium">Present</th>
+                  <th scope="col" className="px-3 py-2 text-right font-medium">Absent</th>
+                  <th scope="col" className="px-5 py-2 text-right font-medium">Present %</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {months.map((m) => (
+                  <tr key={m.month}>
+                    <td className="px-5 py-2">
+                      <Link href={`/school/attendance?month=${m.month}&q=${encodeURIComponent(s.studentCode)}`} className="text-zinc-950 underline-offset-4 hover:underline">
+                        {monthLabel(m.month)}
+                      </Link>
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{m.present}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-red-600">{m.absent}</td>
+                    <td className="px-5 py-2 text-right tabular-nums">{m.present + m.absent ? `${percent(m.present, m.present + m.absent)}%` : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
             {recent.length === 0 ? (
               <p className="px-5 py-6 text-sm text-zinc-500">No attendance recorded yet.</p>
             ) : (

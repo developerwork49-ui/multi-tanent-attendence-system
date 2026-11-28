@@ -27,9 +27,9 @@ test("bulk import (Phase 7)", async (t) => {
     assert.equal(x.status, 200);
     assert.match(x.headers.get("content-type") ?? "", /spreadsheetml/);
     const rows = await readSheet(Buffer.from(await x.arrayBuffer()));
-    assert.deepEqual(rows[0], ["Student ID", "Full Name", "Class"]);
+    assert.deepEqual(rows[0], ["GR No", "Full Name", "Class", "Section", "Roll No", "Guardian Name", "Guardian Phone"]);
     const c = await a.get("/school/import/template?format=csv");
-    assert.match(c.html, /Student ID/);
+    assert.match(c.html, /GR No/);
     assert.equal((await new Client().get("/school/import/template")).status, 307, "signed-out users are redirected");
   });
 
@@ -89,7 +89,7 @@ test("bulk import (Phase 7)", async (t) => {
 
   await t.test("bad files are explained", async () => {
     assert.match((await run(a, file(new Blob(["just text"]), "x.pdf"), "preview")).error ?? "", /Excel \(\.xlsx\) or CSV/);
-    assert.match((await run(a, file(csv([["Foo", "Bar"], ["1", "2"]]), "x.csv"), "preview")).error ?? "", /not found: Student ID, Full Name/);
+    assert.match((await run(a, file(csv([["Foo", "Bar"], ["1", "2"]]), "x.csv"), "preview")).error ?? "", /not found: GR No, Full Name/);
     assert.match((await run(a, file(new Blob([""]), "x.csv"), "preview")).error ?? "", /Choose an Excel|empty/);
   });
 

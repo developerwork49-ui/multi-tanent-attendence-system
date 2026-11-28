@@ -7,6 +7,7 @@ import { schoolDb } from "@/lib/db";
 import { insertAudit } from "@/lib/audit";
 import { invalid, readFields, toId, type FormState } from "@/lib/form";
 import { classSchema } from "@/lib/validation/student";
+import { classDisplayName } from "@/lib/classes";
 
 /*
  * Classes / sections. All queries run in the School Admin's own school
@@ -17,10 +18,12 @@ export async function saveClass(_prev: FormState, formData: FormData): Promise<F
   const user = await requireSchoolAdmin();
   const classId = formData.get("classId") ? toId(formData.get("classId")) : null;
   if (formData.get("classId") && !classId) return { error: "Invalid request." };
-  const values = readFields(formData, ["name", "sortOrder"] as const);
+  const values = readFields(formData, ["grade", "section", "sortOrder"] as const);
   const parsed = classSchema.safeParse(values);
   if (!parsed.success) return invalid(parsed.error, values);
-  const { name, sortOrder } = parsed.data;
+  const { grade, section, sortOrder } = parsed.data;
+  const name = classDisplayName(grade, section);
+  if (name.length > 100) return { error: "The class and section name together are too long.", values };
 
   try {
     const result = await schoolDb(user, async (tx) => {
@@ -30,17 +33,17 @@ export async function saveClass(_prev: FormState, formData: FormData): Promise<F
       });
       if (clash) return "dup" as const;
       if (classId) {
-        const n = await tx.classGroup.updateMany({ where: { id: classId }, data: { name, sortOrder } });
+        const n = await tx.classGroup.updateMany({ where: { id: classId }, data: { name, grade, section, sortOrder } });
         if (n.count === 0) return "missing" as const;
       } else {
-        await tx.classGroup.create({ data: { schoolId: user.school.id, name, sortOrder } });
+        await tx.classGroup.create({ data: { schoolId: user.school.id, name, grade, section, sortOrder } });
       }
       return "ok" as const;
     });
     if (result === "missing") return { error: "Class not found." };
     if (result === "dup") {
-      const msg = "A class with this name already exists.";
-      return { error: msg, fieldErrors: { name: [msg] }, values };
+      const msg = `“${name}” already exists.`;
+      return { error: msg, fieldErrors: { section: [msg] }, values };
     }
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
@@ -50,7 +53,7 @@ export async function saveClass(_prev: FormState, formData: FormData): Promise<F
     return { error: "Something went wrong. Nothing was saved.", values };
   }
   refresh();
-  return { ok: true, message: classId ? "Class saved." : `Class “${name}” added.` };
+  return { ok: true, message: classId ? "Saved." : `“${name}” added.` };
 }
 
 export async function setClassActive(_prev: FormState, formData: FormData): Promise<FormState> {

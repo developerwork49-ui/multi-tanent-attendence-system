@@ -11,4 +11,8 @@ export type ScanResult =
   | { kind: "duplicate"; student: ScannedStudent; time: string }
   | { kind: "inactive"; student: ScannedStudent }
   | { kind: "unknown" }
-  | { kind: "invalid" };
+  | { kind: "invalid" }
+  /** Outside the school's attendance window (see School settings). */
+  | { kind: "early"; message: string }
+  | { kind: "closed"; message: string }
+  | { kind: "dayoff"; message: string };

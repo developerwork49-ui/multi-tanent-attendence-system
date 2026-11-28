@@ -90,7 +90,7 @@ export function ImportForm() {
             <p className="mt-1 text-xs text-zinc-500">Max 2 MB and 5,000 students per file.</p>
           </div>
           <fieldset>
-            <legend className="text-sm font-medium text-zinc-900">If a Student ID already exists</legend>
+            <legend className="text-sm font-medium text-zinc-900">If a GR No. already exists</legend>
             <div className="mt-2 flex flex-wrap gap-x-6 gap-y-2 text-sm text-zinc-700">
               <label className="flex items-center gap-2"><input type="radio" name="mode" value="skip" defaultChecked className="accent-zinc-900" /> Skip that row (keep current data)</label>
               <label className="flex items-center gap-2"><input type="radio" name="mode" value="update" className="accent-zinc-900" /> Update name and class from the file</label>
@@ -170,7 +170,7 @@ function ReportTable({ report, only }: { report: ImportReport; only?: RowOutcome
           <tr>
             <th scope="col" className={th}>Row</th>
             <th scope="col" className={th}>Result</th>
-            <th scope="col" className={th}>Student ID</th>
+            <th scope="col" className={th}>GR No.</th>
             <th scope="col" className={th}>Name</th>
             <th scope="col" className={th}>Class</th>
             <th scope="col" className={th}>Notes</th>

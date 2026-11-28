@@ -28,7 +28,7 @@ export async function GET(req: Request) {
     {
       sheet: "Students",
       data: [head, ...TEMPLATE_EXAMPLES.map((r) => r.map((v) => ({ value: v, type: String })))],
-      columns: [{ width: 18 }, { width: 32 }, { width: 18 }],
+      columns: [{ width: 14 }, { width: 30 }, { width: 16 }, { width: 10 }, { width: 10 }, { width: 28 }, { width: 18 }],
       stickyRowsCount: 1,
     },
     {
@@ -37,9 +37,11 @@ export async function GET(req: Request) {
         [{ value: "How to fill this file", fontWeight: "bold" as const }],
         ["1. Keep the first row (column names) of the Students sheet as it is."],
         ["2. One student per row. Replace the two example rows with your students."],
-        ["3. Student ID: required, unique in your school (admission or roll number)."],
+        ["3. GR No: required, unique in your school (General Register / admission number)."],
         ["4. Full Name: required."],
-        ["5. Class: optional. Use the names below; new names can be created during import."],
+        ["5. Class and Section: optional (e.g. Grade 5 and A). New classes can be created during import."],
+        ["   You can also write the full name in the Class column, e.g. Grade 5 - A, and leave Section empty."],
+        ["6. Roll No: optional, unique within a class section. Guardian Name and Guardian Phone: optional."],
         [""],
         [{ value: "Your current classes", fontWeight: "bold" as const }],
         ...(classes.length ? classes.map((c) => [c.name]) : [["(none yet)"]]),
