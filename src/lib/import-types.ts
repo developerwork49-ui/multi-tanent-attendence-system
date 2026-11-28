@@ -25,4 +25,6 @@ export type ImportReport = {
   /** Rows to show (problems first), capped for the browser. */
   rows: ReportRow[];
   storage: { enough: boolean; neededBytes: number; remainingBytes: number; noPlan: boolean };
+  /** Plan's active-student limit (limit null = unlimited). */
+  students: { limit: number | null; active: number; adding: number; enough: boolean; message: string | null };
 };

@@ -47,7 +47,7 @@ async function SchoolDetail({ params, searchParams }: PageProps<"/super-admin/sc
           orderBy: { createdAt: "asc" },
           select: { id: true, fullName: true, email: true, isActive: true, lastLoginAt: true, createdAt: true },
         },
-        _count: { select: { students: true, classGroups: true } },
+        _count: { select: { students: { where: { status: "ACTIVE" } }, classGroups: true } },
         subscriptions: {
           orderBy: [{ startsAt: "desc" }, { id: "desc" }],
           take: 6,
@@ -180,6 +180,9 @@ async function SchoolDetail({ params, searchParams }: PageProps<"/super-admin/sc
               <div>
                 <dt className="text-xs font-medium text-zinc-500">Students</dt>
                 <dd className="mt-1 text-3xl font-semibold tracking-tight tabular-nums text-zinc-900">{school._count.students.toLocaleString("en-US")}</dd>
+                <dd className="mt-0.5 text-xs text-zinc-500">
+                  active · {current?.studentLimit == null ? "no limit" : `of ${current.studentLimit.toLocaleString("en-US")} allowed`}
+                </dd>
               </div>
               <div>
                 <dt className="text-xs font-medium text-zinc-500">Classes</dt>

@@ -108,7 +108,7 @@ export function ImportForm() {
               <Button
                 type="button"
                 variant="success"
-                disabled={pending || report.create + report.update === 0 || !report.storage.enough}
+                disabled={pending || report.create + report.update === 0 || !report.storage.enough || !report.students.enough}
                 onClick={() => submit("commit")}
               >
                 {pending ? "Importing…" : `Import ${report.create + report.update} student${report.create + report.update === 1 ? "" : "s"}`}
@@ -143,6 +143,7 @@ export function ImportForm() {
                 {report.errors} row{report.errors === 1 ? " has" : "s have"} errors and will NOT be imported. Fix them in your file and check again, or import the rest now.
               </Alert>
             )}
+            {report.students.message && <Alert tone="error">{report.students.message}</Alert>}
             {report.storage.noPlan && report.create > 0 ? (
               <Alert tone="error">Your school has no active subscription, so new students can’t be added.</Alert>
             ) : (

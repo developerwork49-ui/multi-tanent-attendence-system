@@ -11,6 +11,7 @@ import { ImportFileError, checkRows, readTable, type ParsedRow } from "@/lib/imp
 import type { ImportReport, ReportRow } from "@/lib/import-types";
 import { newQrToken } from "@/lib/students";
 import { NEW_STUDENT_BYTES, measureUsage, saveUsage, storageStatus } from "@/lib/storage";
+import { limitMessage, studentCapacity } from "@/lib/student-limit";
 
 const PREVIEW_ROWS = 300;
 
@@ -59,8 +60,9 @@ async function planImport(tx: Tx, schoolId: number, rows: ParsedRow[], mode: "sk
     out.push({ line: r.line, studentCode: r.studentCode, fullName: r.fullName, className: r.className, outcome, messages });
   }
 
-  const status = await storageStatus(tx, schoolId);
+  const [status, capacity] = await Promise.all([storageStatus(tx, schoolId), studentCapacity(tx, schoolId)]);
   const neededBytes = creates.length * NEW_STUDENT_BYTES;
+  const studentsEnough = capacity.limit === null || capacity.active + creates.length <= capacity.limit;
   const order = { error: 0, skip: 1, update: 2, create: 3 } as const;
   return {
     creates,
@@ -78,6 +80,13 @@ async function planImport(tx: Tx, schoolId: number, rows: ParsedRow[], mode: "sk
         neededBytes,
         remainingBytes: status.remaining,
         enough: creates.length === 0 || (status.quota.limit !== null && neededBytes <= status.remaining),
+      },
+      students: {
+        limit: capacity.limit,
+        active: capacity.active,
+        adding: creates.length,
+        enough: studentsEnough,
+        message: studentsEnough ? null : `${limitMessage(capacity, creates.length)} Nothing will be imported.`,
       },
     },
   };
@@ -122,11 +131,14 @@ export async function importStudents(_prev: FormState, formData: FormData): Prom
       async (tx) => {
         // Serialize imports per school so two at once can't both pass the checks.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('student-import'), ${user.school.id})`;
+        // Same lock as adding a single student, so the limit can't be passed by both at once.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('student-capacity'), ${user.school.id})`;
         const plan = await planImport(tx, user.school.id, rows, mode, createClasses);
         if (plan.creates.length + plan.updates.length === 0) throw new ImportAbort("Nothing to import: every row is skipped or has an error.");
         if (plan.report.storage.noPlan && plan.creates.length > 0) {
           throw new ImportAbort("Your school has no active subscription, so new students can’t be added. Please contact the platform administrator.");
         }
+        if (!plan.report.students.enough) throw new ImportAbort(plan.report.students.message ?? "Too many students for your plan.");
         if (!plan.report.storage.enough) {
           const fits = Math.floor(plan.report.storage.remainingBytes / NEW_STUDENT_BYTES);
           throw new ImportAbort(

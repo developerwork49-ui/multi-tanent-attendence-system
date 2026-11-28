@@ -11,6 +11,8 @@ import { PageSkeleton } from "@/components/page-skeleton";
 import { StudentPhoto } from "@/components/student-photo";
 import { StorageMeter, SubscriptionBadge } from "@/components/billing-ui";
 import { StorageNotice } from "@/components/storage-notice";
+import { StudentLimitNotice } from "@/components/student-limit-notice";
+import { studentCapacity } from "@/lib/student-limit";
 import { ButtonLink, Card, CardHeader, EmptyState, MoreLink, PageHeader, Stat, StatGrid, formatDate, rowLink, BarChart } from "@/components/ui";
 
 export const metadata: Metadata = { title: "School dashboard" };
@@ -31,7 +33,7 @@ async function Dashboard() {
   const weekStart = addDays(today, -6);
 
   const d = await schoolDb(user, async (tx) => {
-    const [active, inactive, classes, todayRows, week, recent, storage, subscription, cached] = await Promise.all([
+    const [active, inactive, classes, todayRows, week, recent, storage, capacity, subscription, cached] = await Promise.all([
       tx.student.count({ where: { status: "ACTIVE" } }),
       tx.student.count({ where: { status: "INACTIVE" } }),
       tx.classGroup.count({ where: { isActive: true } }),
@@ -52,13 +54,14 @@ async function Dashboard() {
         },
       }),
       storageStatus(tx, user.school.id),
+      studentCapacity(tx, user.school.id),
       tx.subscription.findFirst({
         where: { status: { in: ["ACTIVE", "TRIAL"] } },
         include: { plan: { select: { name: true } } },
       }),
       tx.school.findUnique({ where: { id: user.school.id }, select: { storageCalculatedAt: true } }),
     ]);
-    return { active, inactive, classes, todayRows, week, recent, storage, subscription, cached };
+    return { active, inactive, classes, todayRows, week, recent, storage, capacity, subscription, cached };
   });
   // Keep the Super Admin's storage overview fresh (attendance grows every day).
   await saveUsageIfStale(user.school.id, d.cached?.storageCalculatedAt ?? null, d.storage.total);
@@ -94,12 +97,18 @@ async function Dashboard() {
       />
 
       <div className="space-y-6">
+        <StudentLimitNotice capacity={d.capacity} />
         <StorageNotice status={d.storage} />
 
         <StatGrid cols="grid-cols-2 lg:grid-cols-4">
           <Stat label="Present today" value={present.toLocaleString("en-US")} hint={`${percent(present, d.active)}% of active students`} tone="good" />
           <Stat label="Not yet scanned" value={Math.max(0, d.active - present).toLocaleString("en-US")} tone="warning" />
-          <Stat label="Active students" value={d.active.toLocaleString("en-US")} hint={d.inactive ? `${d.inactive} inactive` : undefined} />
+          <Stat
+            label="Active students"
+            value={d.active.toLocaleString("en-US")}
+            hint={[d.capacity.limit !== null ? `of ${d.capacity.limit.toLocaleString("en-US")} allowed` : null, d.inactive ? `${d.inactive} inactive` : null].filter(Boolean).join(" · ") || undefined}
+            tone={d.capacity.level === "full" ? "bad" : d.capacity.level === "warning" ? "warning" : "neutral"}
+          />
           <Stat label="Classes" value={d.classes} />
         </StatGrid>
 

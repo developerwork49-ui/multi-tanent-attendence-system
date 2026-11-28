@@ -4,9 +4,11 @@ import { Suspense } from "react";
 import type { Prisma } from "@/generated/prisma/client";
 import { requireSuperAdmin } from "@/lib/auth/dal";
 import { platformDb } from "@/lib/db";
-import { PLATFORM_TIME_ZONE } from "@/lib/platform";
 import { PageSkeleton } from "@/components/page-skeleton";
-import { Button, ButtonLink, Card, EmptyState, PageHeader, Pagination, StatusBadge, filterBar, formatDate, rowLink, subtleLink, tbodyRow, td, th, theadRow, inputBase } from "@/components/ui";
+import { Badge, Button, ButtonLink, Card, EmptyState, PageHeader, Pagination, StatusBadge, filterBar, rowLink, subtleLink, tbodyRow, td, th, theadRow, inputBase } from "@/components/ui";
+import { SubscriptionBadge } from "@/components/billing-ui";
+import { isCurrent } from "@/lib/billing";
+import { formatBytes } from "@/lib/format";
 import { icons } from "@/components/icons";
 
 export const metadata: Metadata = { title: "Schools" };
@@ -71,11 +73,25 @@ async function SchoolsList({ searchParams }: { searchParams: PageProps<"/super-a
           status: true,
           timezone: true,
           createdAt: true,
-          _count: { select: { students: true, users: true } },
+          storageUsedBytes: true,
+          storageQuotaOverrideBytes: true,
+          subscriptions: {
+            where: { status: { in: ["ACTIVE", "TRIAL"] } },
+            select: { status: true, startsAt: true, endsAt: true, storageLimitBytes: true, studentLimit: true, plan: { select: { name: true } } },
+          },
+          _count: { select: { students: { where: { status: "ACTIVE" } }, users: true } },
         },
       }),
     ]);
-    return { total, schools };
+    // Current plan and the limits that apply right now (custom quota wins for storage).
+    return {
+      total,
+      schools: schools.map((sc) => {
+        const sub = sc.subscriptions.find((x) => isCurrent(x)) ?? null;
+        const limit = sc.storageQuotaOverrideBytes ?? sub?.storageLimitBytes ?? null;
+        return { ...sc, sub, limitBytes: limit === null ? null : Number(limit) };
+      }),
+    };
   });
 
   const link = (p: number) => {
@@ -143,11 +159,10 @@ async function SchoolsList({ searchParams }: { searchParams: PageProps<"/super-a
             <thead>
               <tr className={theadRow}>
                 <th scope="col" className={th}>School</th>
-                <th scope="col" className={th}>Status</th>
-                <th scope="col" className={`${th} text-right`}>Students</th>
-                <th scope="col" className={`${th} text-right`}>Admins</th>
-                <th scope="col" className={th}>Time zone</th>
-                <th scope="col" className={th}>Added</th>
+                <th scope="col" className={th}>Subscription</th>
+                <th scope="col" className={th}>Storage (used / allowed)</th>
+                <th scope="col" className={th}>Students (active / max)</th>
+                <th scope="col" className={th}>Account</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100">
@@ -164,12 +179,36 @@ async function SchoolsList({ searchParams }: { searchParams: PageProps<"/super-a
                     </div>
                   </td>
                   <td className={td}>
+                    {s.sub ? (
+                      <div className="space-y-1">
+                        <div className="text-zinc-950">{s.sub.plan.name}</div>
+                        <SubscriptionBadge sub={s.sub} />
+                      </div>
+                    ) : (
+                      <Badge tone="red" dot>
+                        No plan
+                      </Badge>
+                    )}
+                  </td>
+                  <td className={`${td} whitespace-nowrap tabular-nums`}>
+                    <div className="text-zinc-950">
+                      {formatBytes(s.storageUsedBytes)} <span className="text-zinc-500">/ {s.limitBytes === null ? "—" : formatBytes(s.limitBytes)}</span>
+                    </div>
+                    {s.limitBytes !== null && (
+                      <div className={`text-xs ${Number(s.storageUsedBytes) >= s.limitBytes ? "text-red-600" : "text-zinc-500"}`}>
+                        {formatBytes(Math.max(0, s.limitBytes - Number(s.storageUsedBytes)))} left{s.storageQuotaOverrideBytes ? " · custom quota" : ""}
+                      </div>
+                    )}
+                  </td>
+                  <td className={`${td} whitespace-nowrap tabular-nums`}>
+                    <span className={s.sub?.studentLimit != null && s._count.students >= s.sub.studentLimit ? "font-medium text-red-600" : "text-zinc-950"}>
+                      {s._count.students.toLocaleString("en-US")}
+                    </span>{" "}
+                    <span className="text-zinc-500">/ {s.sub?.studentLimit == null ? "unlimited" : s.sub.studentLimit.toLocaleString("en-US")}</span>
+                  </td>
+                  <td className={td}>
                     <StatusBadge status={s.status} />
                   </td>
-                  <td className={`${td} text-right font-medium tabular-nums text-zinc-900`}>{s._count.students.toLocaleString("en-US")}</td>
-                  <td className={`${td} text-right tabular-nums`}>{s._count.users}</td>
-                  <td className={`${td} text-zinc-500`}>{s.timezone}</td>
-                  <td className={`${td} whitespace-nowrap text-zinc-500`}>{formatDate(s.createdAt, PLATFORM_TIME_ZONE)}</td>
                 </tr>
               ))}
             </tbody>

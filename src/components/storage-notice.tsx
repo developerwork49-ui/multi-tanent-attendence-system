@@ -19,7 +19,7 @@ export async function StorageNotice({ status }: { status: StorageStatus }) {
     return (
       <Alert tone="warning">
         Your school has no active subscription, so new students, imports and photos can’t be added. Attendance still works.
-        Please contact the platform administrator.
+        Choose a plan under My plan, or contact the platform administrator.
         {help}
       </Alert>
     );
@@ -28,14 +28,14 @@ export async function StorageNotice({ status }: { status: StorageStatus }) {
     return (
       <Alert tone="error">
         Storage is full ({formatBytes(status.total)} of {formatBytes(status.quota.limit)}). New students, imports and photos are
-        blocked until space is freed or the plan is upgraded. Attendance still works.
+        blocked until space is freed or the plan is upgraded (My plan). Attendance still works.
         {help}
       </Alert>
     );
   }
   return (
     <Alert tone="warning">
-      Storage is {status.percent}% full ({formatBytes(status.remaining)} left). Ask the platform administrator about a larger plan soon.
+      Storage is {status.percent}% full ({formatBytes(status.remaining)} left). You can request a larger plan under My plan.
       {help}
     </Alert>
   );

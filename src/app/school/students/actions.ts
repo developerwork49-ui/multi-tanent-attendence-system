@@ -11,6 +11,7 @@ import { invalid, readFields, toId, type FormState } from "@/lib/form";
 import { studentSchema } from "@/lib/validation/student";
 import { MAX_PHOTO_BYTES, newQrToken, sniffImageType } from "@/lib/students";
 import { NEW_STUDENT_BYTES, QuotaError, assertRoom, measureUsage, saveUsage } from "@/lib/storage";
+import { StudentLimitError, assertStudentRoom } from "@/lib/student-limit";
 
 /*
  * Student management for School Admins. The school always comes from the
@@ -58,6 +59,7 @@ export async function createStudent(_prev: FormState, formData: FormData): Promi
     const result = await schoolDb(user, async (tx) => {
       const problem = await checkStudentInput(tx, input);
       if (problem) return problem;
+      await assertStudentRoom(tx, user.school.id, 1);
       await assertRoom(tx, user.school.id, NEW_STUDENT_BYTES);
       const s = await tx.student.create({
         data: { schoolId: user.school.id, ...input, qrToken: newQrToken() },
@@ -77,7 +79,7 @@ export async function createStudent(_prev: FormState, formData: FormData): Promi
     if (typeof result !== "number") return { ...result, values };
     id = result;
   } catch (error) {
-    if (error instanceof QuotaError) return { error: error.message, values };
+    if (error instanceof QuotaError || error instanceof StudentLimitError) return { error: error.message, values };
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       return { error: "This student ID is already in use.", fieldErrors: { studentCode: ["Already in use."] }, values };
     }
@@ -138,7 +140,14 @@ export async function setStudentStatus(_prev: FormState, formData: FormData): Pr
   const studentId = toId(formData.get("studentId"));
   const status = formData.get("status") === "ACTIVE" ? "ACTIVE" : "INACTIVE";
   if (!studentId) return { error: "Invalid request." };
-  const ok = await schoolDb(user, async (tx) => {
+  let ok: boolean;
+  try {
+    ok = await schoolDb(user, async (tx) => {
+    if (status === "ACTIVE") {
+      const current = await tx.student.findUnique({ where: { id: studentId }, select: { status: true } });
+      // Reactivating counts toward the plan's student limit.
+      if (current?.status === "INACTIVE") await assertStudentRoom(tx, user.school.id, 1);
+    }
     const n = await tx.student.updateMany({ where: { id: studentId }, data: { status } });
     if (n.count === 0) return false;
     await insertAudit(tx, {
@@ -150,6 +159,10 @@ export async function setStudentStatus(_prev: FormState, formData: FormData): Pr
     });
     return true;
   });
+  } catch (error) {
+    if (error instanceof StudentLimitError) return { error: error.message };
+    throw error;
+  }
   if (!ok) return { error: "Student not found." };
   refresh();
   return { ok: true, message: status === "ACTIVE" ? "Student is active again." : "Student deactivated. Their card no longer works." };

@@ -4,6 +4,8 @@ import { Suspense } from "react";
 import type { Prisma } from "@/generated/prisma/client";
 import { requireSchoolAdmin } from "@/lib/auth/dal";
 import { schoolDb } from "@/lib/db";
+import { studentCapacity } from "@/lib/student-limit";
+import { StudentLimitNotice } from "@/components/student-limit-notice";
 import { toId } from "@/lib/form";
 import { one, pageParam, withQuery } from "@/lib/params";
 import { PageSkeleton } from "@/components/page-skeleton";
@@ -51,8 +53,8 @@ async function List({ searchParams }: { searchParams: PageProps<"/school/student
     }),
   };
 
-  const { total, students, classes } = await schoolDb(user, async (tx) => {
-    const [total, students, classes] = await Promise.all([
+  const { total, students, classes, capacity } = await schoolDb(user, async (tx) => {
+    const [total, students, classes, capacity] = await Promise.all([
       tx.student.count({ where }),
       tx.student.findMany({
         where,
@@ -62,8 +64,9 @@ async function List({ searchParams }: { searchParams: PageProps<"/school/student
         select: { id: true, fullName: true, studentCode: true, status: true, photoKey: true, classGroup: { select: { name: true } } },
       }),
       tx.classGroup.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
+      studentCapacity(tx, user.school.id),
     ]);
-    return { total, students, classes };
+    return { total, students, classes, capacity };
   });
   const deleted = one(sp.deleted) === "1";
   const filtered = q || classParam || statusParam;
@@ -71,6 +74,7 @@ async function List({ searchParams }: { searchParams: PageProps<"/school/student
   return (
     <div className="space-y-4">
       {deleted && <Alert tone="success">Student deleted.</Alert>}
+      <StudentLimitNotice capacity={capacity} />
       <Card>
         <form className={filterBar} role="search">
           <div className="min-w-48 flex-1">
