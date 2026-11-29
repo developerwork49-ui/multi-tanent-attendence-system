@@ -167,9 +167,9 @@ test("Closing days: sync-aware absent finalization (Phase 21)", async (t) => {
       );
       assert.match((await admin.get("/school/attendance")).text, /Attendance closes at/);
     }
-    assert.equal((await new Client().get("/api/cron/finalize")).status, 401);
+    assert.equal((await new Client().get("/api/cron/daily")).status, 401);
     const wrong = new Client();
     wrong.headers.authorization = "Bearer not-the-secret-at-all";
-    assert.equal((await wrong.get("/api/cron/finalize")).status, 401);
+    assert.equal((await wrong.get("/api/cron/daily")).status, 401);
   });
 });

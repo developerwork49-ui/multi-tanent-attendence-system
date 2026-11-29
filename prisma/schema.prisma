@@ -562,6 +562,8 @@ model PlatformSettings {
   paymentInstructions String?  @map("payment_instructions") @db.VarChar(2000)
   /// Pre-selected time zone when creating a new school.
   defaultTimezone     String   @default("Asia/Karachi") @map("default_timezone") @db.VarChar(64)
+  /// Storage limit of the database hosting plan (for the Database page), if known.
+  dbLimitBytes        BigInt?  @map("db_limit_bytes")
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("platform_settings")
@@ -878,4 +880,17 @@ model SchoolSettings {
   school School @relation(fields: [schoolId], references: [id], onDelete: Restrict)
 
   @@map("school_settings")
+}
+
+/// Daily measurement of the real database size (Super Admin "Database"
+/// page): growth over time. Platform data only - no school can read it.
+model DbSizeSnapshot {
+  id            Int      @id @default(autoincrement())
+  takenAt       DateTime @default(now()) @map("taken_at") @db.Timestamptz(3)
+  databaseBytes BigInt   @map("database_bytes")
+  /// Per table: [{ name, bytes, rows }]
+  tables        Json
+
+  @@index([takenAt])
+  @@map("db_size_snapshots")
 }

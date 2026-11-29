@@ -635,6 +635,18 @@ SELECT pg_temp.expect_count('School B sees none of School A''s days', 'SELECT co
 SELECT pg_temp.act_as('public');
 SELECT pg_temp.expect_count('Public sees no closed days', 'SELECT count(*) FROM attendance_days', 0);
 
+\echo '--- Phase 22: database size history is platform-only ---'
+SELECT pg_temp.act_as('super_admin');
+SELECT pg_temp.expect_ok('Super Admin records a measurement', $q$INSERT INTO db_size_snapshots (database_bytes, tables) VALUES (1000, '[]')$q$);
+SELECT pg_temp.expect_fail('Negative database size', $q$INSERT INTO db_size_snapshots (database_bytes, tables) VALUES (-1, '[]')$q$);
+SELECT pg_temp.act_as('school_admin', '9001');
+SELECT pg_temp.expect_count('School Admin sees no measurements', 'SELECT count(*) FROM db_size_snapshots', 0);
+SELECT pg_temp.expect_fail('School Admin adds a measurement', $q$INSERT INTO db_size_snapshots (database_bytes, tables) VALUES (1, '[]')$q$);
+SELECT pg_temp.act_as('counter', '9001');
+SELECT pg_temp.expect_count('Counter sees no measurements', 'SELECT count(*) FROM db_size_snapshots', 0);
+SELECT pg_temp.act_as('public');
+SELECT pg_temp.expect_count('Public sees no measurements', 'SELECT count(*) FROM db_size_snapshots', 0);
+
 -- Stop with an error if any check failed.
 DO $$
 DECLARE n int;
