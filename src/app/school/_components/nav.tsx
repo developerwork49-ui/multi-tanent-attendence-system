@@ -13,5 +13,6 @@ export const SCHOOL_NAV: NavItem[] = [
   { href: "/school/cards", label: "Cards", icon: "cards" },
   { href: "/school/plan", label: "My plan", icon: "plans" },
   { href: "/school/notifications", label: "Notifications", icon: "bell" },
+  { href: "/school/counters", label: "Counter logins", icon: "scan" },
   { href: "/school/settings", label: "Settings", icon: "settings" },
 ];

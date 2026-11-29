@@ -13,10 +13,10 @@ import { readSession } from "@/lib/auth/session";
 
 export type CurrentUser = {
   id: number;
-  role: "SUPER_ADMIN" | "SCHOOL_ADMIN";
+  role: "SUPER_ADMIN" | "SCHOOL_ADMIN" | "COUNTER";
   email: string;
   fullName: string;
-  /** Present only for School Admins. */
+  /** Present for School Admins and counter operators. */
   school: { id: number; name: string; slug: string; timezone: string } | null;
 };
 
@@ -32,7 +32,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const { user } = session;
   if (!user.isActive) return null;
 
-  if (user.role === "SCHOOL_ADMIN") {
+  if (user.role === "SCHOOL_ADMIN" || user.role === "COUNTER") {
     if (!user.school || user.school.status !== "ACTIVE") return null;
   }
 
@@ -42,7 +42,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     email: user.email,
     fullName: user.fullName,
     school:
-      user.role === "SCHOOL_ADMIN" && user.school
+      (user.role === "SCHOOL_ADMIN" || user.role === "COUNTER") && user.school
         ? {
             id: user.school.id,
             name: user.school.name,
@@ -55,7 +55,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
 
 /** Where each role lands after logging in. */
 export function homePathFor(role: CurrentUser["role"]): string {
-  return role === "SUPER_ADMIN" ? "/super-admin" : "/school";
+  return role === "SUPER_ADMIN" ? "/super-admin" : role === "COUNTER" ? "/counter" : "/school";
 }
 
 export async function requireUser(): Promise<CurrentUser> {
@@ -83,4 +83,22 @@ export async function requireSchoolAdmin(): Promise<SchoolAdminContext> {
   const user = await requireUser();
   if (user.role !== "SCHOOL_ADMIN" || !user.school) redirect(homePathFor(user.role));
   return user as SchoolAdminContext;
+}
+
+export type CounterContext = CurrentUser & {
+  role: "COUNTER";
+  school: NonNullable<CurrentUser["school"]>;
+};
+
+/** A counter operator together with THEIR school (pages: redirects others away). */
+export async function requireCounter(): Promise<CounterContext> {
+  const user = await requireUser();
+  if (user.role !== "COUNTER" || !user.school) redirect(homePathFor(user.role));
+  return user as CounterContext;
+}
+
+/** Same check for JSON APIs: null instead of a redirect (the API answers 401). */
+export async function counterOrNull(): Promise<CounterContext | null> {
+  const user = await getCurrentUser();
+  return user && user.role === "COUNTER" && user.school ? (user as CounterContext) : null;
 }

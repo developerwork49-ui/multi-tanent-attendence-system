@@ -527,6 +527,49 @@ SELECT pg_temp.expect_fail('School A adds a teacher to School B',
 SELECT pg_temp.act_as('public');
 SELECT pg_temp.expect_count('Public sees no teachers or settings', 'SELECT (SELECT count(*) FROM teachers) + (SELECT count(*) FROM school_settings)', 0);
 
+\echo '--- Phase 19: counter logins and the counter role ---'
+SELECT pg_temp.act_as('system');
+SELECT pg_temp.expect_fail('Counter login without a school',
+  $q$INSERT INTO users (role, email, full_name, password_hash, updated_at) VALUES ('COUNTER', 'nocounter@x.com', 'C', 'h', now())$q$);
+INSERT INTO users (id, role, school_id, email, full_name, password_hash, updated_at) VALUES (9300, 'COUNTER', 9001, 'counter@a.com', 'Counter A', 'h', now());
+
+SELECT pg_temp.act_as('counter', '9001');
+SELECT pg_temp.expect_count('Counter sees only own school''s students', 'SELECT count(*) FROM students WHERE school_id <> 9001', 0);
+SELECT pg_temp.expect_count('Counter sees own school''s students', 'SELECT count(*) FROM students WHERE school_id = 9001', 3);
+SELECT pg_temp.expect_count('Counter sees only its own school row', 'SELECT count(*) FROM schools', 1);
+SELECT pg_temp.expect_fail('Counter cannot add a student',
+  $q$INSERT INTO students (school_id, student_code, full_name, qr_token, updated_at) VALUES (9001, 'C-1', 'X', 'tokenCCCCCCCCCCCCCCCCCC', now())$q$);
+SELECT pg_temp.expect_count('Counter cannot rename a student',
+  $q$WITH u AS (UPDATE students SET full_name = 'Hacked' WHERE id = 9001 RETURNING 1) SELECT count(*) FROM u$q$, 0);
+SELECT pg_temp.expect_count('Counter cannot delete a student',
+  $q$WITH d AS (DELETE FROM students WHERE id = 9001 RETURNING 1) SELECT count(*) FROM d$q$, 0);
+SELECT pg_temp.expect_ok('Counter marks own student present',
+  $q$INSERT INTO attendance (student_id, date, school_id, status, source) VALUES (9001, '2026-11-20', 9001, 'PRESENT', 'QR_SCAN')$q$);
+SELECT pg_temp.expect_count('Counter corrects own attendance',
+  $q$WITH u AS (UPDATE attendance SET status = 'ABSENT' WHERE student_id = 9001 AND date = '2026-11-20' RETURNING 1) SELECT count(*) FROM u$q$, 1);
+SELECT pg_temp.expect_fail('Counter marks a School B student',
+  $q$INSERT INTO attendance (student_id, date, school_id, status, source) VALUES (9002, '2026-11-25', 9002, 'PRESENT', 'QR_SCAN')$q$);
+SELECT pg_temp.expect_count('Counter sees no School B attendance', 'SELECT count(*) FROM attendance WHERE school_id = 9002', 0);
+SELECT pg_temp.expect_count('Counter sees no users, subscriptions, payments or requests',
+  'SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM subscriptions) + (SELECT count(*) FROM payments) + (SELECT count(*) FROM subscription_requests)', 0);
+SELECT pg_temp.expect_count('Counter cannot change school settings',
+  $q$WITH u AS (UPDATE school_settings SET grace_minutes = 0 RETURNING 1) SELECT count(*) FROM u$q$, 0);
+SELECT pg_temp.expect_ok('Counter writes an audit entry for its school', $q$INSERT INTO audit_logs (school_id, action) VALUES (9001, 'test.counter')$q$);
+SELECT pg_temp.expect_fail('Counter writes an audit entry for School B', $q$INSERT INTO audit_logs (school_id, action) VALUES (9002, 'test.counter')$q$);
+SELECT pg_temp.expect_count('Counter cannot read the audit log', 'SELECT count(*) FROM audit_logs', 0);
+
+\echo '--- RLS: School Admin manages counter logins only ---'
+SELECT pg_temp.act_as('school_admin', '9001');
+SELECT pg_temp.expect_ok('School A adds a counter login',
+  $q$INSERT INTO users (role, school_id, email, full_name, password_hash, updated_at) VALUES ('COUNTER', 9001, 'counter2@a.com', 'Counter 2', 'h', now())$q$);
+SELECT pg_temp.expect_fail('School A adds another School Admin',
+  $q$INSERT INTO users (role, school_id, email, full_name, password_hash, updated_at) VALUES ('SCHOOL_ADMIN', 9001, 'admin2@a.com', 'Admin 2', 'h', now())$q$);
+SELECT pg_temp.expect_fail('School A adds a counter for School B',
+  $q$INSERT INTO users (role, school_id, email, full_name, password_hash, updated_at) VALUES ('COUNTER', 9002, 'counter@b.com', 'C', 'h', now())$q$);
+SELECT pg_temp.expect_count('School A disables its counter', $q$WITH u AS (UPDATE users SET is_active = false WHERE id = 9300 RETURNING 1) SELECT count(*) FROM u$q$, 1);
+SELECT pg_temp.expect_fail('School A turns a counter into an admin', $q$UPDATE users SET role = 'SCHOOL_ADMIN' WHERE id = 9300$q$);
+SELECT pg_temp.expect_count('School A cannot change School B''s admin', $q$WITH u AS (UPDATE users SET full_name = 'X' WHERE id = 9200 RETURNING 1) SELECT count(*) FROM u$q$, 0);
+
 -- Stop with an error if any check failed.
 DO $$
 DECLARE n int;

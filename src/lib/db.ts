@@ -2,13 +2,14 @@ import "server-only";
 import { io } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import {
+  withCounterScope,
   withPlatformScope,
   withPublicScope,
   withSchoolScope,
   withSystemScope,
   type Tx,
 } from "@/lib/db-scope";
-import type { CurrentUser, SchoolAdminContext } from "@/lib/auth/dal";
+import type { CounterContext, CurrentUser, SchoolAdminContext } from "@/lib/auth/dal";
 
 /**
  * The ONLY way app code should touch the database.
@@ -39,6 +40,13 @@ export async function schoolDb<T>(
 ) {
   await io();
   return withSchoolScope(prisma, user.school.id, fn, options);
+}
+
+/** Counter operator work: own school's students (read) and attendance. Re-checks the role. */
+export async function counterDb<T>(user: CounterContext, fn: (tx: Tx) => Promise<T>, options?: Options) {
+  if (user.role !== "COUNTER") throw new Error("counterDb: counter login required");
+  await io();
+  return withCounterScope(prisma, user.school.id, fn, options);
 }
 
 /** Super Admin work: whole platform. Re-checks the role as a safety net. */

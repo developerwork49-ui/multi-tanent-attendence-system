@@ -32,7 +32,9 @@ export async function writeAudit(entry: AuditEntry): Promise<void> {
  * Within a school scope, the database only accepts entries for that school.
  */
 export async function insertAudit(tx: Tx, entry: AuditEntry): Promise<void> {
-  await tx.auditLog.create({
+  // createMany = plain INSERT without RETURNING, so roles that may add but
+  // never read audit entries (counter logins) can still write them.
+  await tx.auditLog.createMany({
     data: {
       action: entry.action,
       schoolId: entry.schoolId ?? null,

@@ -115,7 +115,7 @@ export async function login(
 
   // Correct password, but the account or its school is switched off.
   const schoolInactive =
-    user.role === "SCHOOL_ADMIN" && user.school?.status !== "ACTIVE";
+    user.role !== "SUPER_ADMIN" && user.school?.status !== "ACTIVE";
   if (!user.isActive || schoolInactive) {
     await writeAudit({
       action: "auth.login_blocked",

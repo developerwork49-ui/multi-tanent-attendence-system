@@ -115,7 +115,7 @@ export class Client {
     const headers = new Headers(init.headers);
     for (const [k, v] of Object.entries(this.headers)) headers.set(k, v);
     if (this.cookie) headers.set("cookie", `sid=${this.cookie}`);
-    headers.set("origin", BASE);
+    if (!headers.has("origin")) headers.set("origin", BASE);
     const r = await fetch(BASE + path, { ...init, headers, redirect: "manual" });
     for (const c of r.headers.getSetCookie()) {
       const m = /^sid=([^;]*)/.exec(c);
@@ -127,6 +127,18 @@ export class Client {
 
   get(path: string) {
     return this.send(path);
+  }
+
+  /** JSON POST (like the counter app's fetch calls). Returns the parsed body too. */
+  async json<T = Record<string, unknown>>(path: string, body: unknown, headers: Record<string, string> = {}) {
+    const res = await this.send(path, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers } });
+    let data: T | null = null;
+    try {
+      data = JSON.parse(res.html) as T;
+    } catch {
+      data = null;
+    }
+    return { ...res, data };
   }
 
   /** Submits a form the way a browser without JavaScript does (uses the page's hidden fields). */

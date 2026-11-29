@@ -9,6 +9,7 @@ import type { Prisma, PrismaClient } from "@/generated/prisma/client";
  *
  *   withSchoolScope(db, schoolId, tx => ...)   School Admin: own school only
  *   withPlatformScope(db, tx => ...)           Super Admin: whole platform
+ *   withCounterScope(db, schoolId, tx => ...)  Counter operator: read students, manage attendance
  *   withPublicScope(db, tx => ...)             Anonymous website visitors
  *   withSystemScope(db, tx => ...)             Login/session internals ONLY
  *
@@ -22,7 +23,7 @@ import type { Prisma, PrismaClient } from "@/generated/prisma/client";
  */
 
 export type Tx = Prisma.TransactionClient;
-type Role = "school_admin" | "super_admin" | "system" | "public";
+type Role = "school_admin" | "super_admin" | "system" | "public" | "counter";
 
 type ScopeOptions = {
   /** Max run time in ms (default 10 s). Raise for big jobs like imports. */
@@ -75,6 +76,22 @@ export function withPlatformScope<T>(
   options?: ScopeOptions,
 ): Promise<T> {
   return runScoped(db, "super_admin", null, fn, options);
+}
+
+/**
+ * Counter operator of one school: may read that school's students, classes
+ * and settings and manage its attendance - never change student records.
+ */
+export function withCounterScope<T>(
+  db: PrismaClient,
+  schoolId: number,
+  fn: (tx: Tx) => Promise<T>,
+  options?: ScopeOptions,
+): Promise<T> {
+  if (!Number.isSafeInteger(schoolId) || schoolId <= 0) {
+    throw new Error("withCounterScope: invalid school id");
+  }
+  return runScoped(db, "counter", schoolId, fn, options);
 }
 
 /**

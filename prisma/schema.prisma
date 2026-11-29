@@ -38,6 +38,8 @@ enum SchoolStatus {
 enum UserRole {
   SUPER_ADMIN
   SCHOOL_ADMIN
+  /// Attendance counter operator: marks attendance, never edits student records.
+  COUNTER
 
   @@map("user_role")
 }
