@@ -14,7 +14,9 @@ import type { ScanResult } from "@/lib/scan-types";
  *   end + grace, and on non-school days),
  * - one attendance per student per day (the database key makes a second
  *   arrival a harmless "already marked", even at the same moment),
- * - an arrival turns an earlier ABSENT mark into PRESENT.
+ * - an arrival turns an earlier ABSENT mark into PRESENT (but a manual
+ *   ABSENT made after the arrival time stands - see "conflict"),
+ * - the earliest arrival time of the day is kept.
  *
  * Runs inside the caller's scope (school admin or counter): Row-Level
  * Security limits every lookup to that school.
@@ -56,12 +58,27 @@ export async function markArrival(
 
   const existing = await tx.attendance.findUniqueOrThrow({ where: { studentId_date: { studentId: s.id, date } } });
   if (existing.status === "ABSENT") {
+    // A staff member marked this student absent AFTER the arrival happened
+    // (possible when an offline counter syncs late): the newer, human
+    // decision stands. The arrival is still kept in the scan log.
+    if (existing.source === "MANUAL" && existing.markedAt > at) {
+      return {
+        kind: "conflict",
+        student,
+        message: `Marked absent by staff at ${timeInZone(existing.markedAt, opts.timezone)}, after this arrival (${timeInZone(at, opts.timezone)}). Correct the register if the student was present.`,
+      };
+    }
     // Marked absent earlier (by hand or automatically), but the student has now arrived.
     const updated = await tx.attendance.update({
       where: { studentId_date: { studentId: s.id, date } },
       data: { status: "PRESENT", source: opts.source, markedAt: at, markedById: opts.markedById },
     });
     return { kind: "ok", student, time: timeInZone(updated.markedAt, opts.timezone) };
+  }
+  if (existing.markedAt > at) {
+    // An earlier arrival reached us late (offline counter): keep the earliest time.
+    await tx.attendance.update({ where: { studentId_date: { studentId: s.id, date } }, data: { markedAt: at } });
+    return { kind: "duplicate", student, time: timeInZone(at, opts.timezone) };
   }
   return { kind: "duplicate", student, time: timeInZone(existing.markedAt, opts.timezone) };
 }

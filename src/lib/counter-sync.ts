@@ -1,0 +1,168 @@
+import "server-only";
+import { z } from "zod";
+import { counterDb, type Tx } from "@/lib/db";
+import type { CounterContext } from "@/lib/auth/dal";
+import { markArrival } from "@/lib/attendance-marking";
+import { dateOnlyToDb, dbToDateOnly, timeInZone, todayInZone } from "@/lib/dates";
+import { tokenFromScan } from "@/lib/students";
+import type { ScanResult } from "@/lib/scan-types";
+
+/*
+ * Offline-capable counter sync.
+ *
+ * The counter saves every arrival on the device first (IndexedDB) with an
+ * id it generates itself, then sends batches here. Rules:
+ *
+ * - Idempotent: an event id is processed once. Sending it again (lost
+ *   reply, retry, two tabs) returns the stored outcome and changes nothing.
+ * - Device clocks are corrected: the device sends its clock time with the
+ *   batch; the difference to the server clock is applied to each event.
+ * - The attendance window is checked at the ARRIVAL time, not at sync
+ *   time, so a scan made inside the window still counts when it arrives
+ *   late. Events older than MAX_AGE_DAYS are not applied ("expired").
+ * - The device reports how many events it still holds; "0 left" moves its
+ *   lastSyncedAt forward (used to finalize the day safely in Phase 21).
+ */
+
+export const MAX_BATCH = 50;
+export const MAX_AGE_DAYS = 31;
+/** Below this, a measured clock difference is just network delay. */
+const OFFSET_NOISE_MS = 5_000;
+const MAX_OFFSET_MS = 400 * 24 * 3600_000;
+
+const event = z.object({
+  id: z.uuid(),
+  type: z.enum(["scan", "arrive"]),
+  code: z.string().max(200).optional(),
+  studentId: z.number().int().positive().max(2_147_483_647).optional(),
+  /** Device clock, ISO time. */
+  at: z.iso.datetime({ offset: true }),
+});
+
+export const syncBody = z.object({
+  deviceId: z.uuid(),
+  deviceName: z.string().trim().min(1).max(120),
+  /** Device clock when the batch was sent. */
+  sentAt: z.iso.datetime({ offset: true }),
+  /** Events the device still holds besides this batch. */
+  remaining: z.number().int().min(0).max(1_000_000),
+  events: z.array(event).max(MAX_BATCH),
+});
+export type SyncBody = z.infer<typeof syncBody>;
+
+export type SyncOutcome = { id: string; date: string; result: ScanResult } | { id: string; error: string };
+
+export class DeviceConflict extends Error {}
+
+export async function syncCounter(user: CounterContext, body: SyncBody) {
+  const receivedAt = new Date();
+  const tz = user.school.timezone;
+  let offset = receivedAt.getTime() - new Date(body.sentAt).getTime();
+  if (Math.abs(offset) < OFFSET_NOISE_MS || Math.abs(offset) > MAX_OFFSET_MS) offset = 0;
+
+  // Register / refresh the device. A device id belonging to another school
+  // is invisible here (Row-Level Security) and the insert then fails.
+  try {
+    await counterDb(user, (tx) =>
+      tx.counterDevice.upsert({
+        where: { id: body.deviceId },
+        create: { id: body.deviceId, schoolId: user.school.id, userId: user.id, label: body.deviceName, lastSeenAt: receivedAt, pendingCount: body.remaining + body.events.length },
+        update: { userId: user.id, label: body.deviceName, lastSeenAt: receivedAt, isActive: true, pendingCount: body.remaining + body.events.length },
+      }),
+    );
+  } catch {
+    throw new DeviceConflict();
+  }
+
+  const results: SyncOutcome[] = [];
+  for (const e of body.events) {
+    try {
+      results.push(await processEvent(user, body.deviceId, e, offset, receivedAt));
+    } catch (error) {
+      console.error("counter sync event failed", e.id, error);
+      results.push({ id: e.id, error: "Not saved yet; will retry." });
+    }
+  }
+  const failed = results.filter((r) => "error" in r).length;
+  const left = body.remaining + failed;
+  await counterDb(user, (tx) =>
+    tx.counterDevice.update({
+      where: { id: body.deviceId },
+      data: { pendingCount: left, ...(left === 0 ? { lastSyncedAt: receivedAt } : {}) },
+    }),
+  );
+  return { results, serverTime: receivedAt.toISOString(), today: todayInZone(tz, receivedAt), clockOffsetMs: offset };
+}
+
+async function processEvent(
+  user: CounterContext,
+  deviceId: string,
+  e: SyncBody["events"][number],
+  offset: number,
+  receivedAt: Date,
+): Promise<SyncOutcome> {
+  const tz = user.school.timezone;
+  let at = new Date(new Date(e.at).getTime() + offset);
+  // A time in the future can only be a clock problem: use the arrival at the server.
+  if (at.getTime() > receivedAt.getTime() + 60_000) at = receivedAt;
+  const date = todayInZone(tz, at);
+
+  return counterDb(user, async (tx) => {
+    // Same id sent twice at the same moment: the second waits here.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${e.id}, 20))`;
+    const seen = await tx.scanEvent.findUnique({ where: { id: e.id } });
+    if (seen) return { id: e.id, date: dbToDateOnly(seen.date), result: await replay(tx, seen, tz) };
+
+    let result: ScanResult;
+    if (receivedAt.getTime() - at.getTime() > MAX_AGE_DAYS * 86400_000) {
+      result = { kind: "expired", message: `This offline scan is older than ${MAX_AGE_DAYS} days and was not applied. Use the register to correct that day.` };
+    } else if (e.type === "scan") {
+      const token = e.code ? tokenFromScan(e.code) : null;
+      result = token
+        ? await markArrival(tx, { schoolId: user.school.id, timezone: tz, by: { qrToken: token }, source: "QR_SCAN", markedById: user.id, at })
+        : { kind: "invalid" };
+    } else if (e.studentId) {
+      result = await markArrival(tx, { schoolId: user.school.id, timezone: tz, by: { studentId: e.studentId }, source: "MANUAL", markedById: user.id, at });
+    } else {
+      result = { kind: "invalid" };
+    }
+    await tx.scanEvent.create({
+      data: {
+        id: e.id,
+        schoolId: user.school.id,
+        deviceId,
+        userId: user.id,
+        studentId: "student" in result ? result.student.id : null,
+        kind: e.type,
+        scannedAt: at,
+        receivedAt,
+        date: dateOnlyToDb(date),
+        result: result.kind,
+        clockOffsetMs: offset,
+      },
+    });
+    return { id: e.id, date, result };
+  });
+}
+
+/** The stored outcome of an event that was already processed. */
+async function replay(
+  tx: Tx,
+  seen: { studentId: number | null; result: string; scannedAt: Date },
+  tz: string,
+): Promise<ScanResult> {
+  const kind = seen.result as ScanResult["kind"];
+  const s = seen.studentId
+    ? await tx.student.findUnique({
+        where: { id: seen.studentId },
+        select: { id: true, fullName: true, studentCode: true, photoKey: true, classGroup: { select: { name: true } } },
+      })
+    : null;
+  const student = s ? { id: s.id, fullName: s.fullName, studentCode: s.studentCode, photoKey: s.photoKey, className: s.classGroup?.name ?? null } : null;
+  const time = timeInZone(seen.scannedAt, tz);
+  if ((kind === "ok" || kind === "duplicate") && student) return { kind, student, time };
+  if (kind === "inactive" && student) return { kind, student };
+  if (kind === "conflict" && student) return { kind, student, message: "Marked absent by staff after this arrival." };
+  if (kind === "early" || kind === "closed" || kind === "dayoff" || kind === "expired") return { kind, message: "Outside the attendance window." };
+  return { kind: kind === "invalid" ? "invalid" : "unknown" };
+}

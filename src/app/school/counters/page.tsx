@@ -26,9 +26,17 @@ export default function CountersPage() {
 
 async function Content() {
   const user = await requireSchoolAdmin();
-  const counters = await schoolDb(user, (tx) =>
-    tx.user.findMany({ where: { role: "COUNTER" }, orderBy: { createdAt: "asc" }, select: { id: true, fullName: true, email: true, isActive: true, lastLoginAt: true } }),
+  const [counters, devices] = await schoolDb(user, (tx) =>
+    Promise.all([
+      tx.user.findMany({ where: { role: "COUNTER" }, orderBy: { createdAt: "asc" }, select: { id: true, fullName: true, email: true, isActive: true, lastLoginAt: true } }),
+      tx.counterDevice.findMany({
+        orderBy: { lastSeenAt: "desc" },
+        take: 50,
+        select: { id: true, label: true, isActive: true, lastSeenAt: true, lastSyncedAt: true, pendingCount: true, user: { select: { fullName: true } } },
+      }),
+    ]),
   );
+  const tz = user.school.timezone;
   return (
     <div className="space-y-6">
       <Card>
@@ -68,6 +76,40 @@ async function Content() {
         )}
       </Card>
       <Card>
+        <CardHeader title={`Counter computers (${devices.length})`} />
+        {devices.length === 0 ? (
+          <EmptyState>No counter computer has connected yet. A computer appears here after signing in with a counter login.</EmptyState>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className={theadRow}>
+                  <th scope="col" className={th}>Computer</th>
+                  <th scope="col" className={th}>Last used by</th>
+                  <th scope="col" className={th}>Last contact</th>
+                  <th scope="col" className={th}>Scans not sent yet</th>
+                  <th scope="col" className={th}>Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {devices.map((d) => (
+                  <tr key={d.id}>
+                    <td className={`${td} font-medium text-zinc-950`}>
+                      {d.label}
+                      <span className="ml-2 font-mono text-xs font-normal text-zinc-400">{d.id.slice(0, 8)}</span>
+                    </td>
+                    <td className={`${td} text-zinc-600`}>{d.user?.fullName ?? "—"}</td>
+                    <td className={`${td} whitespace-nowrap text-zinc-600`}>{formatDateTime(d.lastSeenAt, tz)}</td>
+                    <td className={`${td} tabular-nums`}>{d.pendingCount > 0 ? <Badge tone="amber">{d.pendingCount} waiting</Badge> : <span className="text-zinc-500">All sent</span>}</td>
+                    <td className={td}>{d.isActive ? <Badge tone="green" dot>In use</Badge> : <Badge dot>Retired</Badge>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+      <Card>
         <CardHeader title="Add a counter login" />
         <div className="p-5">
           <AddCounterForm />
@@ -75,7 +117,8 @@ async function Content() {
       </Card>
       <p className="text-xs text-zinc-500">
         On the counter computer, open this website, sign in with the counter login and the attendance counter opens. Install it as an app from the browser
-        menu for quick access.
+        menu for quick access. Once opened with internet, the counter keeps working without internet: scans are saved on the computer and sent
+        automatically when the connection is back.
       </p>
     </div>
   );

@@ -9,18 +9,8 @@ export function newQrToken(): string {
   return randomBytes(24).toString("base64url");
 }
 
-/** What the QR code on a card encodes. The prefix lets the scanner reject unrelated QR codes. */
-export const QR_PREFIX = "ATT1:";
-export function qrPayload(token: string): string {
-  return `${QR_PREFIX}${token}`;
-}
-
-/** Extracts the token from scanned text (accepts with or without the prefix). */
-export function tokenFromScan(raw: string): string | null {
-  const s = raw.trim();
-  const t = s.startsWith(QR_PREFIX) ? s.slice(QR_PREFIX.length) : s;
-  return /^[A-Za-z0-9_-]{16,64}$/.test(t) ? t : null;
-}
+/** What the QR code on a card encodes (shared with the browser). */
+export { QR_PREFIX, qrPayload, tokenFromScan } from "@/lib/qr-format";
 
 /** Largest photo accepted after the browser has resized it. */
 export const MAX_PHOTO_BYTES = 300 * 1024;

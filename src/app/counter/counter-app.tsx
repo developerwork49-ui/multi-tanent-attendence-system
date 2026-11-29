@@ -3,7 +3,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { daysOfMonth, monthLabel, shiftMonth, todayInZone, weekday } from "@/lib/dates";
 import { windowState, type Schedule, type WindowState } from "@/lib/attendance-window";
-import type { ScanResult } from "@/lib/scan-types";
+import type { ScanResult, ScannedStudent } from "@/lib/scan-types";
+import { tokenFromScan } from "@/lib/qr-format";
+import {
+  deviceId,
+  deviceName,
+  forgetSchoolData,
+  isPersistent,
+  kvGet,
+  kvSet,
+  queueAdd,
+  queueAll,
+  queueDelete,
+  resetDeviceId,
+  uuid,
+  type QueuedEvent,
+} from "@/lib/counter-store";
 import { QrCamera } from "@/components/qr-camera";
 import { LogoMark } from "@/components/icons";
 import { Button, checkClass, inputBase } from "@/components/ui";
@@ -11,38 +26,67 @@ import { logout } from "@/lib/auth/actions";
 
 /* ---------------------------------------------------------------------
  *  Types and data loading
+ *
+ *  Offline first: every arrival is saved on this computer (IndexedDB)
+ *  and shown at once, then sent to the server, which has the final say.
+ *  Without internet the counter keeps working from the saved student
+ *  list; the queue is sent automatically when the connection is back.
  * ------------------------------------------------------------------- */
 
-type Student = { id: number; name: string; gr: string; roll: string | null; classId: number | null; active: boolean; photo: string | null };
-type Boot = {
+type Student = { id: number; name: string; gr: string; roll: string | null; classId: number | null; active: boolean; photo: string | null; token: string };
+type RawBoot = {
   operator: { id: number; name: string };
   school: { id: number; name: string; timezone: string };
   schedule: Schedule;
   classes: { id: number; name: string }[];
-  students: Student[];
+  students: unknown[][];
+  today: string;
 };
+type Boot = Omit<RawBoot, "students"> & { students: Student[]; byId: Map<number, Student>; byToken: Map<string, Student> };
 type Mark = "P" | "A";
+type Cell = { m: Mark; t: string; pending?: boolean };
 /** studentId -> day of month -> mark */
-type Marks = Map<number, Map<number, { m: Mark; t: string }>>;
-type Recent = { key: number; at: string; result: ScanResult };
+type Marks = Map<number, Map<number, Cell>>;
+/** One arrival shown in "This session". result null = still checking with the server. */
+type Recent = { key: string; at: string; result: ScanResult | null; pending: boolean };
+type SyncReply = { ok: true; results: ({ id: string; date: string; result: ScanResult } | { id: string; error: string })[] };
 
 const WEEKDAY = ["S", "M", "T", "W", "T", "F", "S"];
+const HEARTBEAT_MS = 20_000;
+const ROSTER_REFRESH_MS = 5 * 60_000;
+
+class SignedOut extends Error {}
 
 async function api<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, body === undefined ? { cache: "no-store" } : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   if (res.status === 401) throw new SignedOut();
-  const data = (await res.json()) as T & { ok?: boolean; error?: string };
-  if (!res.ok && data?.error) throw new Error(data.error);
+  let data: (T & { ok?: boolean; error?: string }) | null = null;
+  try {
+    data = (await res.json()) as T & { ok?: boolean; error?: string };
+  } catch {
+    data = null;
+  }
+  if (!res.ok || !data) throw Object.assign(new Error(data?.error ?? "The server is not responding properly. Scans stay saved and are sent later."), { status: res.status });
   return data;
 }
-class SignedOut extends Error {}
 
-function parseBoot(d: { operator: Boot["operator"]; school: Boot["school"]; schedule: Schedule; classes: Boot["classes"]; students: unknown[][] }): Boot {
-  return {
-    ...d,
-    students: d.students.map((r) => ({ id: r[0] as number, name: r[1] as string, gr: r[2] as string, roll: r[3] as string | null, classId: r[4] as number | null, active: r[5] as boolean, photo: r[6] as string | null })),
-  };
+function parseBoot(d: RawBoot): Boot {
+  const students = d.students.map((r) => ({
+    id: r[0] as number,
+    name: r[1] as string,
+    gr: r[2] as string,
+    roll: r[3] as string | null,
+    classId: r[4] as number | null,
+    active: r[5] as boolean,
+    photo: r[6] as string | null,
+    token: r[7] as string,
+  }));
+  return { ...d, students, byId: new Map(students.map((s) => [s.id, s])), byToken: new Map(students.map((s) => [s.token, s])) };
 }
+
+const hhmm = (d: Date, tz: string) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: tz }).format(d);
+const hhmmss = (d: Date, tz: string) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone: tz }).format(d);
+const BAD: ScanResult["kind"][] = ["unknown", "inactive", "invalid", "expired", "conflict"];
 
 let audio: AudioContext | null = null;
 function beep(kind: ScanResult["kind"]) {
@@ -65,14 +109,37 @@ function beep(kind: ScanResult["kind"]) {
   }
 }
 
+/** What the server will most likely answer, worked out on this computer (used at once, and offline). */
+function evaluateLocally(boot: Boot, input: { type: "scan"; code: string } | { type: "arrive"; studentId: number }, now: Date, markToday: (id: number) => Cell | undefined): ScanResult {
+  const tz = boot.school.timezone;
+  const w = windowState(boot.schedule, tz, now);
+  if (w.kind === "before") return { kind: "early", message: `Attendance opens at ${w.opensAt}.` };
+  if (w.kind === "closed") return { kind: "closed", message: `Attendance for today closed at ${w.closedAt}. The office can mark late arrivals in the register.` };
+  if (w.kind === "dayoff") return { kind: "dayoff", message: "Today is not a school day in your attendance settings." };
+  let s: Student | undefined;
+  if (input.type === "scan") {
+    const token = tokenFromScan(input.code);
+    if (!token) return { kind: "invalid" };
+    s = boot.byToken.get(token);
+  } else s = boot.byId.get(input.studentId);
+  if (!s) return { kind: "unknown" };
+  const student: ScannedStudent = { id: s.id, fullName: s.name, studentCode: s.gr, photoKey: s.photo, className: s.classId ? (boot.classes.find((c) => c.id === s.classId)?.name ?? null) : null };
+  if (!s.active) return { kind: "inactive", student };
+  const existing = markToday(s.id);
+  if (existing?.m === "P") return { kind: "duplicate", student, time: existing.t };
+  return { kind: "ok", student, time: hhmm(now, tz) };
+}
+
 /* ---------------------------------------------------------------------
  *  The app
  * ------------------------------------------------------------------- */
 
 export function CounterApp() {
   const [boot, setBoot] = useState<Boot | null>(null);
+  const [rosterSavedAt, setRosterSavedAt] = useState<string | null>(null);
   const [signedOut, setSignedOut] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [month, setMonth] = useState<string>("");
   const [marks, setMarks] = useState<Marks>(new Map());
   const [classId, setClassId] = useState<string>("all");
@@ -81,10 +148,25 @@ export function CounterApp() {
   const [now, setNow] = useState(() => new Date());
   const [recent, setRecent] = useState<Recent[]>([]);
   const [query, setQuery] = useState("");
-  const [busy, setBusy] = useState(false);
   const [online, setOnline] = useState(true);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [lastSync, setLastSync] = useState<Date | null>(null);
   const scanRef = useRef<HTMLInputElement>(null);
-  const seq = useRef(0);
+  const bootRef = useRef<Boot | null>(null);
+  const monthRef = useRef("");
+  const onlineRef = useRef(true);
+  const marksRef = useRef<Marks>(new Map());
+  const recentRef = useRef<Recent[]>([]);
+  const flushing = useRef(false);
+  const flushAgain = useRef(false);
+
+  useEffect(() => {
+    bootRef.current = boot;
+    monthRef.current = month;
+    onlineRef.current = online;
+    marksRef.current = marks;
+    recentRef.current = recent;
+  }, [boot, month, online, marks, recent]);
 
   const tz = boot?.school.timezone ?? "UTC";
   const today = boot ? todayInZone(tz, now) : "";
@@ -92,59 +174,204 @@ export function CounterApp() {
   const fail = useCallback((e: unknown) => {
     if (e instanceof SignedOut) setSignedOut(true);
     else if (e instanceof TypeError) setOnline(false);
-    else setLoadError(e instanceof Error ? e.message : "Something went wrong.");
+    else setNotice(e instanceof Error ? e.message : "Something went wrong.");
   }, []);
 
+  /** This school's waiting arrivals, oldest first. */
+  const myQueue = useCallback(async () => {
+    const b = bootRef.current;
+    if (!b) return [];
+    return (await queueAll()).filter((e) => e.schoolId === b.school.id).sort((x, y) => x.at.localeCompare(y.at));
+  }, []);
+
+  /** Loads a month of the register (saved copy when offline) and overlays arrivals still waiting to sync. */
   const loadMarks = useCallback(
     async (m: string) => {
+      const b = bootRef.current;
+      if (!b || !m) return;
+      const key = `marks:${b.school.id}:${m}`;
+      let rows: [number, number, Mark, string][] | undefined;
       try {
-        const d = await api<{ marks: [number, number, Mark, string][] }>(`/api/counter/marks?month=${m}`);
-        const next: Marks = new Map();
-        for (const [sid, day, mk, t] of d.marks) {
-          if (!next.has(sid)) next.set(sid, new Map());
-          next.get(sid)!.set(day, { m: mk, t });
-        }
-        setMarks(next);
+        rows = (await api<{ marks: [number, number, Mark, string][] }>(`/api/counter/marks?month=${m}`)).marks;
+        kvSet(key, rows).catch(() => {});
         setOnline(true);
       } catch (e) {
-        fail(e);
+        if (e instanceof SignedOut) return fail(e);
+        setOnline(false);
+        rows = await kvGet<[number, number, Mark, string][]>(key).catch(() => undefined);
+      }
+      if (monthRef.current && monthRef.current !== m) return;
+      const next: Marks = new Map();
+      for (const [sid, day, mk, t] of rows ?? []) {
+        if (!next.has(sid)) next.set(sid, new Map());
+        next.get(sid)!.set(day, { m: mk, t });
+      }
+      for (const e of await myQueue().catch(() => [] as QueuedEvent[])) {
+        if (!e.local || e.local.date.slice(0, 7) !== m) continue;
+        const day = Number(e.local.date.slice(8));
+        if (!next.has(e.local.studentId)) next.set(e.local.studentId, new Map());
+        const row = next.get(e.local.studentId)!;
+        if (row.get(day)?.m !== "P") row.set(day, { m: "P", t: e.local.time, pending: true });
+      }
+      setMarks(next);
+    },
+    [fail, myQueue],
+  );
+
+  /** Puts a mark into the on-screen register right away. */
+  const setLocalMark = useCallback((studentId: number, date: string, mark: Mark | null, time: string, pending = false) => {
+    if (date.slice(0, 7) !== monthRef.current) return;
+    const day = Number(date.slice(8));
+    setMarks((prev) => {
+      const next = new Map(prev);
+      const row = new Map(next.get(studentId) ?? []);
+      if (mark) row.set(day, { m: mark, t: time, pending });
+      else row.delete(day);
+      next.set(studentId, row);
+      return next;
+    });
+  }, []);
+
+  /**
+   * Sends waiting arrivals to the server in batches (an empty batch is a
+   * heartbeat). Safe to call any time: overlapping calls are merged.
+   */
+  const flush = useCallback(async (): Promise<void> => {
+    if (!bootRef.current) return;
+    if (flushing.current) {
+      flushAgain.current = true;
+      return;
+    }
+    flushing.current = true;
+    let conflicts = 0;
+    let changed = false;
+    try {
+      do {
+        flushAgain.current = false;
+        const all = await myQueue();
+        const batch = all.slice(0, 50);
+        let reply: SyncReply;
+        try {
+          reply = await api<SyncReply>("/api/counter/sync", {
+            deviceId: await deviceId(),
+            deviceName: deviceName(),
+            sentAt: new Date().toISOString(),
+            remaining: all.length - batch.length,
+            events: batch.map(({ id, type, code, studentId, at }) => ({ id, type, code, studentId, at })),
+          });
+        } catch (e) {
+          // This browser's device id belongs to another school: start a new one.
+          const status = (e as { status?: number }).status;
+          if (status === 409 && conflicts++ < 2) {
+            await resetDeviceId();
+            flushAgain.current = true;
+            continue;
+          }
+          // A damaged item must never block the queue: drop it and keep the rest.
+          if (status === 400 && batch.length) {
+            await queueDelete([batch[0].id]);
+            setNotice("One saved scan was damaged and could not be sent. Please scan that student again.");
+            flushAgain.current = true;
+            continue;
+          }
+          throw e;
+        }
+        const done = reply.results.filter((r): r is { id: string; date: string; result: ScanResult } => "result" in r);
+        await queueDelete(done.map((r) => r.id));
+        setPendingCount(all.length - done.length);
+        setOnline(true);
+        setLastSync(new Date());
+        if (done.length) {
+          changed = true;
+          const byId = new Map(done.map((r) => [r.id, r]));
+          // Tell the operator when the server's answer for the latest scan needs attention.
+          const top = recentRef.current[0];
+          const answer = top && byId.get(top.key);
+          if (answer && (top.result === null || (top.result.kind !== answer.result.kind && BAD.includes(answer.result.kind)))) beep(answer.result.kind);
+          setRecent((list) => list.map((entry) => (byId.has(entry.key) ? { ...entry, result: byId.get(entry.key)!.result, pending: false } : entry)));
+        }
+        if (all.length > batch.length && done.length > 0) flushAgain.current = true;
+      } while (flushAgain.current);
+      if (changed) await loadMarks(monthRef.current);
+    } catch (e) {
+      fail(e);
+    } finally {
+      flushing.current = false;
+    }
+  }, [fail, loadMarks, myQueue]);
+
+  /** Loads the student list (saved copy when offline). */
+  const loadRoster = useCallback(
+    async (quiet: boolean) => {
+      try {
+        const d = await api<RawBoot>("/api/counter/bootstrap");
+        kvSet("boot", { savedAt: new Date().toISOString(), raw: d }).catch(() => {});
+        bootRef.current = parseBoot(d);
+        setBoot(bootRef.current);
+        setRosterSavedAt(null);
+        setOnline(true);
+        return true;
+      } catch (e) {
+        if (e instanceof SignedOut) {
+          fail(e);
+          return false;
+        }
+        if (quiet) return false;
+        const saved = await kvGet<{ savedAt: string; raw: RawBoot }>("boot").catch(() => undefined);
+        if (!saved) {
+          setLoadError("No connection, and no student list is saved on this computer yet. Connect to the internet once and open the counter again.");
+          return false;
+        }
+        bootRef.current = parseBoot(saved.raw);
+        setBoot(bootRef.current);
+        setRosterSavedAt(saved.savedAt);
+        setOnline(false);
+        return true;
       }
     },
     [fail],
   );
 
-  // First load: roster, then this month's marks.
+  // First load: student list, this month's register, then send anything left from before.
   useEffect(() => {
-    api<Parameters<typeof parseBoot>[0] & { today: string }>("/api/counter/bootstrap")
-      .then((d) => {
-        setBoot(parseBoot(d));
-        setMonth(d.today.slice(0, 7));
-        return loadMarks(d.today.slice(0, 7));
-      })
-      .catch(fail);
-  }, [fail, loadMarks]);
-
-  /** Show another month (and load its marks). */
-  const changeMonth = useCallback(
-    (m: string) => {
+    let cancelled = false;
+    (async () => {
+      if (!(await loadRoster(false)) || cancelled) return;
+      const m = todayInZone(bootRef.current?.school.timezone ?? "UTC").slice(0, 7);
       setMonth(m);
-      loadMarks(m);
-    },
-    [loadMarks],
-  );
+      monthRef.current = m;
+      setPendingCount((await myQueue().catch(() => [])).length);
+      await loadMarks(m);
+      await flush();
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on open
+  }, []);
 
-  // Clock, and refresh this month's marks so other counters' scans appear.
+  // Clock; heartbeat (sync + other counters' marks); fresh student list now and then.
   useEffect(() => {
     const clock = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(clock);
   }, []);
   useEffect(() => {
-    if (!month || !today || month !== today.slice(0, 7)) return;
-    const refresh = setInterval(() => loadMarks(month), 20_000);
-    return () => clearInterval(refresh);
-  }, [month, today, loadMarks]);
+    if (!boot) return;
+    const beat = setInterval(async () => {
+      await flush();
+      if (monthRef.current === todayInZone(bootRef.current!.school.timezone).slice(0, 7)) await loadMarks(monthRef.current);
+    }, HEARTBEAT_MS);
+    const roster = setInterval(() => loadRoster(true), ROSTER_REFRESH_MS);
+    return () => {
+      clearInterval(beat);
+      clearInterval(roster);
+    };
+  }, [boot, flush, loadMarks, loadRoster]);
   useEffect(() => {
-    const up = () => setOnline(true);
+    const up = () => {
+      setOnline(true);
+      flush();
+    };
     const down = () => setOnline(false);
     window.addEventListener("online", up);
     window.addEventListener("offline", down);
@@ -152,87 +379,110 @@ export function CounterApp() {
       window.removeEventListener("online", up);
       window.removeEventListener("offline", down);
     };
+  }, [flush]);
+
+  // Back online after starting from the saved list: load the fresh list.
+  useEffect(() => {
+    if (online && rosterSavedAt) loadRoster(true);
+  }, [online, rosterSavedAt, loadRoster]);
+
+  // Let the counter open without internet next time (production only: dev files aren't versioned).
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator) || !window.isSecureContext) return;
+    // After signing in, this page was reached by in-app navigation, so the
+    // worker can't control it yet ("ready" would never resolve): hand the
+    // activated worker the files this page already loaded instead.
+    navigator.serviceWorker
+      .register("/counter-sw.js", { scope: "/counter" })
+      .then(
+        (reg) =>
+          reg.active ??
+          new Promise<ServiceWorker | null>((resolve) => {
+            const w = reg.installing ?? reg.waiting;
+            if (!w) return resolve(null);
+            w.addEventListener("statechange", () => w.state === "activated" && resolve(w));
+          }),
+      )
+      .then((worker) => {
+        const urls = [location.pathname, ...performance.getEntriesByType("resource").map((e) => e.name).filter((n) => n.includes("/_next/static/"))];
+        worker?.postMessage({ type: "precache", urls });
+      })
+      .catch(() => {});
+    // Load the webcam decoder once so the webcam also works offline in every browser.
+    const t = setTimeout(() => import("jsqr").catch(() => {}), 5000);
+    return () => clearTimeout(t);
   }, []);
 
   const className = useMemo(() => new Map((boot?.classes ?? []).map((c) => [c.id, c.name])), [boot]);
   const win: WindowState | null = boot ? windowState(boot.schedule, tz, now) : null;
 
-  /** Puts a mark into the on-screen register right away. */
-  const setLocalMark = useCallback(
-    (studentId: number, date: string, mark: Mark | null, time: string) => {
-      if (date.slice(0, 7) !== month) return;
+  /** An arrival (card or search): saved on this computer first, shown at once, then sent. */
+  const record = useCallback(
+    async (input: { type: "scan"; code: string } | { type: "arrive"; studentId: number }) => {
+      const b = bootRef.current;
+      if (!b) return;
+      const at = new Date();
+      const tzone = b.school.timezone;
+      const date = todayInZone(tzone, at);
       const day = Number(date.slice(8));
-      setMarks((prev) => {
-        const next = new Map(prev);
-        const row = new Map(next.get(studentId) ?? []);
-        if (mark) row.set(day, { m: mark, t: time });
-        else row.delete(day);
-        next.set(studentId, row);
-        return next;
-      });
-    },
-    [month],
-  );
-
-  const handleResult = useCallback(
-    (date: string, result: ScanResult) => {
-      beep(result.kind);
-      const at = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: tz }).format(new Date());
-      setRecent((r) => [{ key: ++seq.current, at, result }, ...r].slice(0, 25));
-      if (result.kind === "ok" || result.kind === "duplicate") setLocalMark(result.student.id, date, "P", result.time);
-    },
-    [tz, setLocalMark],
-  );
-
-  /** A card was scanned (camera or handheld scanner). */
-  const scan = useCallback(
-    async (code: string) => {
-      setBusy(true);
-      try {
-        const d = await api<{ date: string; result: ScanResult }>("/api/counter/mark", { type: "scan", code });
-        handleResult(d.date, d.result);
-        setOnline(true);
-      } catch (e) {
-        fail(e);
-      } finally {
-        setBusy(false);
-        scanRef.current?.focus();
+      const local = evaluateLocally(b, input, at, (id) => (date.slice(0, 7) === monthRef.current ? marksRef.current.get(id)?.get(day) : undefined));
+      const key = uuid();
+      const shown = hhmmss(at, tzone);
+      if (local.kind === "invalid") {
+        beep("invalid");
+        setRecent((r) => [{ key, at: shown, result: local, pending: false }, ...r].slice(0, 25));
+        return;
       }
+      const event: QueuedEvent = {
+        id: key,
+        schoolId: b.school.id,
+        ...input,
+        at: at.toISOString(),
+        local: local.kind === "ok" ? { studentId: local.student.id, date, time: local.time } : undefined,
+      };
+      try {
+        await queueAdd(event);
+      } catch {
+        setNotice("This scan could not be saved on this computer. Scan again.");
+        beep("invalid");
+        return;
+      }
+      setPendingCount((c) => c + 1);
+      // An unknown card may be a student added after the list was saved: ask the server first.
+      const wait = local.kind === "unknown" && onlineRef.current;
+      setRecent((r) => [{ key, at: shown, result: wait ? null : local, pending: true }, ...r].slice(0, 25));
+      if (!wait) beep(local.kind);
+      if (local.kind === "ok") setLocalMark(local.student.id, date, "P", local.time, true);
+      flush();
     },
-    [handleResult, fail],
+    [flush, setLocalMark],
   );
+
+  const scan = useCallback((code: string) => record({ type: "scan", code }), [record]);
 
   /** A student without a card, found by search. */
   const arrive = useCallback(
-    async (studentId: number) => {
-      setBusy(true);
-      try {
-        const d = await api<{ date: string; result: ScanResult }>("/api/counter/mark", { type: "arrive", studentId });
-        handleResult(d.date, d.result);
-        setQuery("");
-        setOnline(true);
-      } catch (e) {
-        fail(e);
-      } finally {
-        setBusy(false);
-        scanRef.current?.focus();
-      }
+    (studentId: number) => {
+      setQuery("");
+      record({ type: "arrive", studentId });
+      scanRef.current?.focus();
     },
-    [handleResult, fail],
+    [record],
   );
 
-  /** Register correction: blank -> P -> A -> blank. */
+  /** Register correction (needs a connection): blank -> P -> A -> blank. */
   const cycle = useCallback(
     async (s: Student, date: string) => {
       const day = Number(date.slice(8));
-      const before = marks.get(s.id)?.get(day)?.m ?? null;
-      const next: Mark | null = before === null ? "P" : before === "P" ? "A" : null;
+      const before = marks.get(s.id)?.get(day) ?? null;
+      const next: Mark | null = before === null ? "P" : before.m === "P" ? "A" : null;
       setLocalMark(s.id, date, next, "");
       try {
         await api("/api/counter/mark", { type: "set", studentId: s.id, date, status: next });
       } catch (e) {
-        setLocalMark(s.id, date, before, "");
+        setLocalMark(s.id, date, before?.m ?? null, before?.t ?? "");
         fail(e);
+        if (e instanceof TypeError) setNotice("Corrections need an internet connection. Scanning still works offline.");
       }
     },
     [marks, setLocalMark, fail],
@@ -260,12 +510,20 @@ export function CounterApp() {
     if (exact.length === 1) arrive(exact[0].id);
   }
 
+  /** Sign out: forget the student list on this computer, keep unsent scans. */
+  async function signOut() {
+    if (pendingCount > 0 && !window.confirm(`${pendingCount} scan(s) have not reached the server yet. They stay saved on this computer and are sent the next time a counter of this school signs in here. Sign out anyway?`)) return;
+    await forgetSchoolData().catch(() => {});
+    await logout();
+  }
+
   if (signedOut) {
     return (
       <div className="flex flex-1 items-center justify-center p-8">
         <div className="max-w-sm text-center">
           <p className="text-lg font-semibold text-zinc-950">You are signed out</p>
           <p className="mt-1 text-sm text-zinc-500">Sign in again with the counter login.</p>
+          {pendingCount > 0 && <p className="mt-2 text-sm text-zinc-700">{pendingCount} scan(s) are saved on this computer and will be sent after you sign in.</p>}
           <a href="/login" className="mt-4 inline-flex h-9 items-center rounded-md bg-zinc-900 px-4 text-sm font-medium text-white">
             Sign in
           </a>
@@ -274,7 +532,7 @@ export function CounterApp() {
     );
   }
   if (!boot) {
-    return <div className="flex flex-1 items-center justify-center text-sm text-zinc-500">{loadError ?? "Loading the register…"}</div>;
+    return <div className="flex flex-1 items-center justify-center p-8 text-center text-sm text-zinc-500">{loadError ?? "Loading the register…"}</div>;
   }
 
   const days = month ? daysOfMonth(month) : [];
@@ -287,7 +545,7 @@ export function CounterApp() {
   const todayDay = month === today.slice(0, 7) ? Number(today.slice(8)) : null;
   const presentToday = todayDay ? [...marks.values()].filter((r) => r.get(todayDay)?.m === "P").length : 0;
   const activeCount = boot.students.filter((s) => s.active).length;
-  const last = recent[0]?.result;
+  const last = recent[0];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -301,22 +559,32 @@ export function CounterApp() {
           </div>
         </div>
         <WindowBadge win={win} />
-        <div className="ml-auto flex items-center gap-4 text-sm">
-          <span className={`flex items-center gap-1.5 text-xs ${online ? "text-zinc-500" : "font-medium text-red-600"}`}>
-            <span className={`h-2 w-2 rounded-full ${online ? "bg-emerald-500" : "bg-red-500"}`} aria-hidden />
-            {online ? "Online" : "No connection"}
-          </span>
+        <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+          <SyncStatus online={online} pending={pendingCount} lastSync={lastSync} tz={tz} persistent={isPersistent()} />
           <span className="tabular-nums text-zinc-700">
             {new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: tz }).format(now)}
           </span>
           <span className="text-zinc-500">{boot.operator.name}</span>
-          <form action={logout}>
+          <form action={signOut}>
             <button type="submit" className="text-sm font-medium text-zinc-600 hover:text-zinc-950">
               Sign out
             </button>
           </form>
         </div>
       </header>
+      {(rosterSavedAt || notice) && (
+        <div className="flex items-center justify-between gap-4 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900" role="status">
+          <span>
+            {rosterSavedAt && `Working offline with the student list saved ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: tz }).format(new Date(rosterSavedAt))}. Scans are saved on this computer. `}
+            {notice}
+          </span>
+          {notice && (
+            <button type="button" onClick={() => setNotice(null)} className="shrink-0 font-medium hover:underline">
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* Left: scanning and search */}
@@ -356,14 +624,14 @@ export function CounterApp() {
                       {!s.active && " · inactive"}
                     </span>
                   </span>
-                  <Button type="button" variant="secondary" className="h-8 shrink-0" disabled={busy} onClick={() => arrive(s.id)}>
+                  <Button type="button" variant="secondary" className="h-8 shrink-0" onClick={() => arrive(s.id)}>
                     Present
                   </Button>
                 </li>
               ))}
             </ul>
           )}
-          {last && <ResultCard result={last} />}
+          {last && <ResultCard entry={last} online={online} />}
           <QrCamera onCode={scan} />
           {recent.length > 0 && (
             <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-zinc-200 bg-white">
@@ -371,9 +639,10 @@ export function CounterApp() {
               <ul className="max-h-64 divide-y divide-zinc-100 overflow-y-auto text-sm">
                 {recent.map((r) => (
                   <li key={r.key} className="flex items-center justify-between gap-2 px-3 py-1.5">
-                    <span className="truncate text-zinc-900">{"student" in r.result ? r.result.student.fullName : LABEL[r.result.kind]}</span>
-                    <span className={`shrink-0 text-xs tabular-nums ${r.result.kind === "ok" ? "text-emerald-700" : r.result.kind === "duplicate" ? "text-zinc-500" : "text-red-600"}`}>
-                      {SHORT[r.result.kind]} · {r.at}
+                    <span className="truncate text-zinc-900">{r.result && "student" in r.result ? r.result.student.fullName : r.result ? LABEL[r.result.kind] : "Checking card…"}</span>
+                    <span className={`shrink-0 text-xs tabular-nums ${!r.result ? "text-zinc-500" : r.result.kind === "ok" ? "text-emerald-700" : r.result.kind === "duplicate" ? "text-zinc-500" : "text-red-600"}`}>
+                      {r.result ? SHORT[r.result.kind] : "…"}
+                      {r.pending && r.result && " (not sent)"} · {r.at}
                     </span>
                   </li>
                 ))}
@@ -398,13 +667,28 @@ export function CounterApp() {
               <option value="none">No class</option>
             </select>
             <div className="flex items-center gap-1">
-              <button type="button" onClick={() => changeMonth(shiftMonth(month, -1))} className="h-9 rounded-md px-2.5 ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50" aria-label="Previous month">
+              <button
+                type="button"
+                onClick={() => {
+                  const m = shiftMonth(month, -1);
+                  setMonth(m);
+                  monthRef.current = m;
+                  loadMarks(m);
+                }}
+                className="h-9 rounded-md px-2.5 ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50"
+                aria-label="Previous month"
+              >
                 ←
               </button>
               <span className="w-32 text-center text-sm font-medium text-zinc-950">{monthLabel(month)}</span>
               <button
                 type="button"
-                onClick={() => changeMonth(shiftMonth(month, 1))}
+                onClick={() => {
+                  const m = shiftMonth(month, 1);
+                  setMonth(m);
+                  monthRef.current = m;
+                  loadMarks(m);
+                }}
                 disabled={month >= today.slice(0, 7)}
                 className="h-9 rounded-md px-2.5 ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50 disabled:opacity-40"
                 aria-label="Next month"
@@ -414,8 +698,8 @@ export function CounterApp() {
             </div>
             <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find in register: name, GR No., roll" className={`${inputBase} w-64`} />
             <span className="text-sm text-zinc-500">{rows.length} students</span>
-            <label className="ml-auto flex items-center gap-2 text-sm text-zinc-700">
-              <input type="checkbox" checked={edit} onChange={(e) => setEdit(e.target.checked)} className={checkClass} />
+            <label className={`ml-auto flex items-center gap-2 text-sm ${online ? "text-zinc-700" : "text-zinc-400"}`} title={online ? undefined : "Corrections need an internet connection"}>
+              <input type="checkbox" checked={edit && online} disabled={!online} onChange={(e) => setEdit(e.target.checked)} className={checkClass} />
               Edit marks
             </label>
           </div>
@@ -468,15 +752,16 @@ export function CounterApp() {
                           {s.roll && ` · Roll ${s.roll}`}
                         </span>
                       </th>
-                      <td className="border-b border-r border-zinc-100 px-2 tabular-nums text-zinc-600">{s.gr}</td>
+                      <td className="whitespace-nowrap border-b border-r border-zinc-100 px-2 tabular-nums text-zinc-600">{s.gr}</td>
                       {days.map((d) => {
                         const day = Number(d.slice(8));
                         const v = row?.get(day);
                         const future = d > today;
                         const weekend = weekday(d) === 0 || weekday(d) === 6;
                         const bg = v?.m === "A" ? "bg-red-50" : d === today ? "bg-zinc-50" : weekend ? "bg-sticky-weekend" : "";
+                        const title = v ? `${v.m === "P" ? "Present" : "Absent"}${v.t ? ` · ${v.t}` : ""}${v.pending ? " · saved on this computer, not sent yet" : ""}` : undefined;
                         const content = v ? (
-                          <span className={`text-[13px] font-semibold ${v.m === "P" ? "text-emerald-700" : "text-red-600"}`} title={v.t ? `${v.m === "P" ? "Present" : "Absent"} · ${v.t}` : undefined}>
+                          <span className={`text-[13px] font-semibold ${v.m === "P" ? (v.pending ? "text-emerald-500 underline decoration-dotted underline-offset-2" : "text-emerald-700") : "text-red-600"}`} title={title}>
                             {v.m}
                           </span>
                         ) : (
@@ -484,7 +769,7 @@ export function CounterApp() {
                         );
                         return (
                           <td key={d} className={`h-9 border-b border-r border-zinc-100 p-0 text-center ${bg}`}>
-                            {edit && !future ? (
+                            {edit && online && !future && !v?.pending ? (
                               <button type="button" onClick={() => cycle(s, d)} className="flex h-full w-full items-center justify-center hover:bg-zinc-100" aria-label={`${s.name}, ${d}: ${v ? v.m : "no record"}. Change.`}>
                                 {content}
                               </button>
@@ -522,6 +807,8 @@ const LABEL: Record<ScanResult["kind"], string> = {
   early: "Not open yet",
   closed: "Attendance closed",
   dayoff: "Not a school day",
+  conflict: "Absent mark kept",
+  expired: "Scan too old",
 };
 const SHORT: Record<ScanResult["kind"], string> = {
   ok: "Present",
@@ -532,9 +819,36 @@ const SHORT: Record<ScanResult["kind"], string> = {
   early: "Too early",
   closed: "Closed",
   dayoff: "Day off",
+  conflict: "Kept absent",
+  expired: "Too old",
 };
 
-function ResultCard({ result }: { result: ScanResult }) {
+function SyncStatus({ online, pending, lastSync, tz, persistent }: { online: boolean; pending: number; lastSync: Date | null; tz: string; persistent: boolean }) {
+  const text = online
+    ? pending > 0
+      ? `Online · sending ${pending}`
+      : `Online · all sent${lastSync ? ` ${hhmm(lastSync, tz)}` : ""}`
+    : pending > 0
+      ? `Offline · ${pending} saved on this computer`
+      : "Offline · scans are saved on this computer";
+  return (
+    <span className={`flex items-center gap-1.5 text-xs ${online ? "text-zinc-500" : "font-medium text-red-600"}`} title={persistent ? undefined : "This browser can't store data: keep this tab open until everything is sent."}>
+      <span className={`h-2 w-2 rounded-full ${online ? (pending > 0 ? "bg-amber-500" : "bg-emerald-500") : "bg-red-500"}`} aria-hidden />
+      {text}
+      {!persistent && " (not stored)"}
+    </span>
+  );
+}
+
+function ResultCard({ entry, online }: { entry: Recent; online: boolean }) {
+  const result = entry.result;
+  if (!result) {
+    return (
+      <div className="rounded-md border-2 border-zinc-300 bg-white p-4" aria-live="assertive">
+        <p className="text-base font-semibold text-zinc-700">Checking card…</p>
+      </div>
+    );
+  }
   const good = result.kind === "ok";
   const soft = result.kind === "duplicate";
   const box = good ? "border-emerald-300 bg-emerald-50" : soft ? "border-zinc-300 bg-white" : "border-red-300 bg-red-50";
@@ -547,7 +861,7 @@ function ResultCard({ result }: { result: ScanResult }) {
       </p>
       {"student" in result ? (
         <div className="mt-2 flex items-center gap-3">
-          {result.student.photoKey ? (
+          {result.student.photoKey && online ? (
             // eslint-disable-next-line @next/next/no-img-element -- private, session-protected image
             <img src={`/api/counter/photo/${result.student.id}?v=${encodeURIComponent(result.student.photoKey)}`} alt="" className="h-14 w-14 rounded-md object-cover ring-1 ring-black/10" />
           ) : null}
@@ -559,9 +873,10 @@ function ResultCard({ result }: { result: ScanResult }) {
             </p>
           </div>
         </div>
-      ) : (
-        "message" in result && <p className="mt-1 text-sm text-zinc-700">{result.message}</p>
-      )}
+      ) : null}
+      {"message" in result && <p className="mt-1 text-sm text-zinc-700">{result.message}</p>}
+      {entry.pending && !online && <p className="mt-2 text-xs text-zinc-600">Saved on this computer. It is sent automatically when the internet is back.</p>}
+      {result.kind === "unknown" && entry.pending && <p className="mt-2 text-xs text-zinc-600">It will be checked again with the server.</p>}
     </div>
   );
 }

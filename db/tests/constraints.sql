@@ -570,6 +570,49 @@ SELECT pg_temp.expect_count('School A disables its counter', $q$WITH u AS (UPDAT
 SELECT pg_temp.expect_fail('School A turns a counter into an admin', $q$UPDATE users SET role = 'SCHOOL_ADMIN' WHERE id = 9300$q$);
 SELECT pg_temp.expect_count('School A cannot change School B''s admin', $q$WITH u AS (UPDATE users SET full_name = 'X' WHERE id = 9200 RETURNING 1) SELECT count(*) FROM u$q$, 0);
 
+\echo '--- Phase 20: counter devices and the append-only scan log ---'
+SELECT pg_temp.act_as('counter', '9001');
+SELECT pg_temp.expect_ok('Counter registers a device',
+  $q$INSERT INTO counter_devices (id, school_id, label) VALUES ('00000000-0000-4000-8000-0000000000a1', 9001, 'Gate PC')$q$);
+SELECT pg_temp.expect_fail('Counter registers a device for School B',
+  $q$INSERT INTO counter_devices (id, school_id, label) VALUES ('00000000-0000-4000-8000-0000000000a2', 9002, 'X')$q$);
+SELECT pg_temp.expect_fail('Device without a label',
+  $q$INSERT INTO counter_devices (id, school_id, label) VALUES ('00000000-0000-4000-8000-0000000000a3', 9001, '')$q$);
+SELECT pg_temp.expect_fail('Negative waiting scans',
+  $q$UPDATE counter_devices SET pending_count = -1 WHERE id = '00000000-0000-4000-8000-0000000000a1'$q$);
+SELECT pg_temp.expect_ok('Counter logs a scan',
+  $q$INSERT INTO scan_events (id, school_id, device_id, kind, scanned_at, date, result) VALUES ('00000000-0000-4000-8000-0000000000e1', 9001, '00000000-0000-4000-8000-0000000000a1', 'scan', now(), '2026-11-20', 'ok')$q$);
+SELECT pg_temp.expect_fail('Same scan id twice',
+  $q$INSERT INTO scan_events (id, school_id, device_id, kind, scanned_at, date, result) VALUES ('00000000-0000-4000-8000-0000000000e1', 9001, '00000000-0000-4000-8000-0000000000a1', 'scan', now(), '2026-11-20', 'ok')$q$);
+SELECT pg_temp.expect_fail('Scan with an unknown outcome',
+  $q$INSERT INTO scan_events (id, school_id, device_id, kind, scanned_at, date, result) VALUES ('00000000-0000-4000-8000-0000000000e2', 9001, '00000000-0000-4000-8000-0000000000a1', 'scan', now(), '2026-11-20', 'great')$q$);
+SELECT pg_temp.expect_count('Counter cannot change a logged scan',
+  $q$WITH u AS (UPDATE scan_events SET result = 'unknown' RETURNING 1) SELECT count(*) FROM u$q$, 0);
+SELECT pg_temp.expect_count('Counter cannot delete a logged scan',
+  $q$WITH d AS (DELETE FROM scan_events RETURNING 1) SELECT count(*) FROM d$q$, 0);
+
+SELECT pg_temp.act_as('system');
+INSERT INTO counter_devices (id, school_id, label) VALUES ('00000000-0000-4000-8000-0000000000b1', 9002, 'B PC');
+INSERT INTO scan_events (id, school_id, device_id, kind, scanned_at, date, result) VALUES ('00000000-0000-4000-8000-0000000000f1', 9002, '00000000-0000-4000-8000-0000000000b1', 'scan', now(), '2026-11-20', 'ok');
+
+SELECT pg_temp.act_as('counter', '9001');
+SELECT pg_temp.expect_count('Counter sees no School B devices or scans',
+  'SELECT (SELECT count(*) FROM counter_devices WHERE school_id = 9002) + (SELECT count(*) FROM scan_events WHERE school_id = 9002)', 0);
+SELECT pg_temp.expect_fail('Counter logs a scan on School B''s device',
+  $q$INSERT INTO scan_events (id, school_id, device_id, kind, scanned_at, date, result) VALUES ('00000000-0000-4000-8000-0000000000e3', 9001, '00000000-0000-4000-8000-0000000000b1', 'scan', now(), '2026-11-20', 'ok')$q$);
+SELECT pg_temp.expect_count('Counter cannot take over School B''s device',
+  $q$WITH u AS (UPDATE counter_devices SET label = 'Mine' WHERE id = '00000000-0000-4000-8000-0000000000b1' RETURNING 1) SELECT count(*) FROM u$q$, 0);
+
+SELECT pg_temp.act_as('school_admin', '9001');
+SELECT pg_temp.expect_count('School A sees its devices and scans only',
+  'SELECT (SELECT count(*) FROM counter_devices) + (SELECT count(*) FROM scan_events)', 2);
+SELECT pg_temp.expect_count('School A retires its device',
+  $q$WITH u AS (UPDATE counter_devices SET is_active = false RETURNING 1) SELECT count(*) FROM u$q$, 1);
+SELECT pg_temp.expect_fail('School A writes to the scan log',
+  $q$INSERT INTO scan_events (id, school_id, device_id, kind, scanned_at, date, result) VALUES ('00000000-0000-4000-8000-0000000000e4', 9001, '00000000-0000-4000-8000-0000000000a1', 'scan', now(), '2026-11-20', 'ok')$q$);
+SELECT pg_temp.act_as('public');
+SELECT pg_temp.expect_count('Public sees no devices or scans', 'SELECT (SELECT count(*) FROM counter_devices) + (SELECT count(*) FROM scan_events)', 0);
+
 -- Stop with an error if any check failed.
 DO $$
 DECLARE n int;

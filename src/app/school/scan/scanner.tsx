@@ -289,6 +289,8 @@ const LABEL: Record<Shown["kind"], { title: string; short: string; box: string; 
   early: { title: "Not open yet", short: "Too early", box: "border-amber-300 bg-amber-50", text: "text-amber-700" },
   closed: { title: "Attendance closed", short: "Closed", box: "border-amber-300 bg-amber-50", text: "text-amber-700" },
   dayoff: { title: "Not a school day", short: "Day off", box: "border-amber-300 bg-amber-50", text: "text-amber-700" },
+  conflict: { title: "Absent mark kept", short: "Kept absent", box: "border-amber-300 bg-amber-50", text: "text-amber-700" },
+  expired: { title: "Scan too old", short: "Too old", box: "border-red-300 bg-red-50", text: "text-red-700" },
 };
 
 const HELP: Record<Shown["kind"], string> = {
@@ -301,6 +303,8 @@ const HELP: Record<Shown["kind"], string> = {
   early: "",
   closed: "",
   dayoff: "",
+  conflict: "",
+  expired: "",
 };
 
 function ResultPanel({ r }: { r: Shown }) {

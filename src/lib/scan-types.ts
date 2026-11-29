@@ -17,4 +17,8 @@ export type ScanResult =
   /** Outside the school's attendance window (see School settings). */
   | { kind: "early"; message: string }
   | { kind: "closed"; message: string }
-  | { kind: "dayoff"; message: string };
+  | { kind: "dayoff"; message: string }
+  /** A late-synced offline scan older than a manual "absent" made afterwards: the staff decision stands. */
+  | { kind: "conflict"; student: ScannedStudent; message: string }
+  /** An offline scan too old to count (see counter sync). */
+  | { kind: "expired"; message: string };
