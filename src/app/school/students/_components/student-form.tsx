@@ -9,6 +9,7 @@ import { Button, ButtonLink, Field, FormMessage, ariaFor, inputClass, linkClass 
 export type StudentFormValues = {
   studentCode: string;
   fullName: string;
+  cnic: string;
   classGroupId: string;
   rollNo: string;
   guardianName: string;
@@ -20,6 +21,7 @@ export type StudentFormValues = {
 export const EMPTY_STUDENT: StudentFormValues = {
   studentCode: "",
   fullName: "",
+  cnic: "",
   classGroupId: "",
   rollNo: "",
   guardianName: "",
@@ -60,6 +62,7 @@ export function StudentForm({ studentId, initial, classes }: Props) {
       <div className="grid gap-4 sm:grid-cols-2">
         {text("fullName", "Full name", { required: true, max: 200 })}
         {text("studentCode", "GR No.", { required: true, max: 50, hint: "General Register number. Unique in your school; printed on the card." })}
+        {text("cnic", "CNIC / B-Form No.", { required: true, max: 15, hint: "13 digits, e.g. 12345-1234567-1. With the date of birth, the student can make their own ID card." })}
         <Field label="Class" htmlFor="classGroupId" error={err("classGroupId")}>
           <select id="classGroupId" name="classGroupId" defaultValue={v.classGroupId} className={inputClass}>
             <option value="">No class</option>

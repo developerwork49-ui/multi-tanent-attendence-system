@@ -486,7 +486,7 @@ SELECT pg_temp.expect_count('School B sees none of School A''s requests or payme
 SELECT pg_temp.act_as('super_admin');
 SELECT pg_temp.expect_count('Super Admin sees all test payments', 'SELECT count(*) FROM payment_submissions WHERE id IN (9001, 9002)', 2);
 
-\echo '--- Phase 18: classes and sections, roll numbers, teachers, school settings ---'
+\echo '--- Phase 18: classes and sections, roll numbers, school settings ---'
 SELECT pg_temp.act_as('system');
 SELECT pg_temp.expect_ok('Section A of Grade 1',
   $q$INSERT INTO class_groups (id, school_id, name, grade, section, updated_at) VALUES (9003, 9001, 'Grade 1 - A', 'Grade 1', 'A', now())$q$);
@@ -499,11 +499,6 @@ SELECT pg_temp.expect_fail('Same roll number twice in one section',
   $q$INSERT INTO students (school_id, student_code, full_name, class_group_id, roll_no, qr_token, updated_at) VALUES (9001, 'A-RN', 'Roll Clash', 9003, '7', 'tokenRRRRRRRRRRRRRRRRRR', now())$q$);
 SELECT pg_temp.expect_ok('Same roll number in another section is fine',
   $q$INSERT INTO students (school_id, student_code, full_name, class_group_id, roll_no, qr_token, updated_at) VALUES (9001, 'A-RN2', 'Roll Elsewhere', 9001, '7', 'tokenSSSSSSSSSSSSSSSSSS', now())$q$);
-SELECT pg_temp.expect_fail('Teacher with a class of another school',
-  $q$INSERT INTO teachers (school_id, full_name, class_group_id, updated_at) VALUES (9001, 'Wrong Class', 9002, now())$q$);
-INSERT INTO teachers (id, school_id, full_name, employee_code, class_group_id, updated_at) VALUES (9001, 9001, 'Teacher A', 'T-1', 9003, now()), (9002, 9002, 'Teacher B', 'T-1', NULL, now());
-SELECT pg_temp.expect_fail('Same staff number twice in one school',
-  $q$INSERT INTO teachers (school_id, full_name, employee_code, updated_at) VALUES (9001, 'Copy', 'T-1', now())$q$);
 SELECT pg_temp.expect_fail('Attendance window ending before it starts',
   $q$INSERT INTO school_settings (school_id, attendance_start_minute, attendance_end_minute, updated_at) VALUES (9001, 540, 480, now())$q$);
 SELECT pg_temp.expect_fail('Attendance window with only a start time',
@@ -512,9 +507,8 @@ SELECT pg_temp.expect_fail('No school days at all',
   $q$INSERT INTO school_settings (school_id, working_days, updated_at) VALUES (9001, 0, now())$q$);
 INSERT INTO school_settings (school_id, attendance_start_minute, attendance_end_minute, updated_at) VALUES (9002, 480, 540, now());
 
-\echo '--- RLS: teachers and school settings ---'
+\echo '--- RLS: school settings ---'
 SELECT pg_temp.act_as('school_admin', '9001');
-SELECT pg_temp.expect_count('School A sees only its own teachers', 'SELECT count(*) FROM teachers', 1);
 SELECT pg_temp.expect_count('School A cannot see School B settings', 'SELECT count(*) FROM school_settings', 0);
 SELECT pg_temp.expect_ok('School A saves its own schedule',
   $q$INSERT INTO school_settings (school_id, attendance_start_minute, attendance_end_minute, updated_at) VALUES (9001, 480, 540, now())$q$);
@@ -522,10 +516,8 @@ SELECT pg_temp.expect_fail('School A writes School B settings',
   $q$INSERT INTO school_settings (school_id, updated_at) VALUES (9002, now()) ON CONFLICT (school_id) DO UPDATE SET grace_minutes = 0$q$);
 SELECT pg_temp.expect_count('School A cannot change School B schedule',
   $q$WITH u AS (UPDATE school_settings SET grace_minutes = 0 WHERE school_id = 9002 RETURNING 1) SELECT count(*) FROM u$q$, 0);
-SELECT pg_temp.expect_fail('School A adds a teacher to School B',
-  $q$INSERT INTO teachers (school_id, full_name, updated_at) VALUES (9002, 'Sneaky', now())$q$);
 SELECT pg_temp.act_as('public');
-SELECT pg_temp.expect_count('Public sees no teachers or settings', 'SELECT (SELECT count(*) FROM teachers) + (SELECT count(*) FROM school_settings)', 0);
+SELECT pg_temp.expect_count('Public sees no settings', 'SELECT count(*) FROM school_settings', 0);
 
 \echo '--- Phase 19: counter logins and the counter role ---'
 SELECT pg_temp.act_as('system');
@@ -647,20 +639,51 @@ SELECT pg_temp.expect_count('Counter sees no measurements', 'SELECT count(*) FRO
 SELECT pg_temp.act_as('public');
 SELECT pg_temp.expect_count('Public sees no measurements', 'SELECT count(*) FROM db_size_snapshots', 0);
 
-\echo '--- Phase 23: demo data; the audit log stays append-only for real schools ---'
+\echo '--- The audit log is append-only for everyone ---'
 SELECT pg_temp.act_as('system');
-UPDATE schools SET is_demo = true WHERE id = 9002;
-INSERT INTO audit_logs (school_id, action) VALUES (9001, 'test.real'), (9002, 'test.demo');
+INSERT INTO audit_logs (school_id, action) VALUES (9001, 'test.real');
 SELECT pg_temp.act_as('super_admin');
-SELECT pg_temp.expect_count('Super Admin cannot delete a real school''s audit entries',
-  $q$WITH d AS (DELETE FROM audit_logs WHERE school_id = 9001 AND action = 'test.real' RETURNING 1) SELECT count(*) FROM d$q$, 0);
-SELECT pg_temp.expect_count('Super Admin cannot delete platform audit entries',
-  $q$WITH d AS (DELETE FROM audit_logs WHERE school_id IS NULL RETURNING 1) SELECT count(*) FROM d$q$, 0);
-SELECT pg_temp.expect_count('Super Admin removes a demo school''s audit entries',
-  $q$WITH d AS (DELETE FROM audit_logs WHERE school_id = 9002 AND action = 'test.demo' RETURNING 1) SELECT count(*) FROM d$q$, 1);
-SELECT pg_temp.act_as('school_admin', '9002');
-SELECT pg_temp.expect_count('A demo school''s own admin cannot delete audit entries',
+SELECT pg_temp.expect_count('Super Admin cannot delete audit entries',
   $q$WITH d AS (DELETE FROM audit_logs RETURNING 1) SELECT count(*) FROM d$q$, 0);
+SELECT pg_temp.act_as('school_admin', '9001');
+SELECT pg_temp.expect_count('School Admin cannot delete audit entries',
+  $q$WITH d AS (DELETE FROM audit_logs RETURNING 1) SELECT count(*) FROM d$q$, 0);
+
+\echo '--- Student CNIC ---'
+SELECT pg_temp.act_as('system');
+SELECT pg_temp.expect_fail('CNIC in the wrong format',
+  $q$UPDATE students SET cnic = '3520212345672' WHERE id = 9001$q$);
+UPDATE students SET cnic = '35202-1234567-1', date_of_birth = '2014-05-03' WHERE id = 9001;
+UPDATE students SET cnic = '35202-1234567-1', date_of_birth = '2014-05-03' WHERE id = 9002;
+SELECT pg_temp.expect_fail('Same CNIC twice in one school',
+  $q$INSERT INTO students (school_id, student_code, full_name, cnic, qr_token, updated_at) VALUES (9001, 'A-CN', 'Copy', '35202-1234567-1', 'tokenCNCNCNCNCNCNCNCNCN', now())$q$);
+SELECT pg_temp.expect_count('The same CNIC may exist in two schools (a student who moved)',
+  $q$SELECT count(*) FROM students WHERE cnic = '35202-1234567-1'$q$, 2);
+
+\echo '--- Public student card scope ---'
+SELECT pg_temp.act_as('student_card');
+SELECT set_config('app.card_cnic', '35202-1234567-1', true), set_config('app.card_dob', '2014-05-03', true);
+SELECT pg_temp.expect_count('Card: both schools'' matching students', 'SELECT count(*) FROM students', 2);
+SELECT pg_temp.expect_count('Card: only their classes', 'SELECT count(*) FROM class_groups WHERE id NOT IN (SELECT class_group_id FROM students WHERE class_group_id IS NOT NULL)', 0);
+SELECT pg_temp.expect_count('Card: no attendance, users, photos or settings',
+  'SELECT (SELECT count(*) FROM attendance) + (SELECT count(*) FROM users) + (SELECT count(*) FROM student_photos) + (SELECT count(*) FROM school_settings)', 0);
+SELECT pg_temp.expect_count('Card: cannot change the student',
+  $q$WITH u AS (UPDATE students SET full_name = 'Hacked' RETURNING 1) SELECT count(*) FROM u$q$, 0);
+SELECT set_config('app.card_dob', '2014-05-04', true);
+SELECT pg_temp.expect_count('Card: wrong date of birth shows nothing',
+  'SELECT (SELECT count(*) FROM students) + (SELECT count(*) FROM schools) + (SELECT count(*) FROM class_groups)', 0);
+SELECT set_config('app.card_dob', '2014-05-03', true);
+SELECT pg_temp.act_as('system');
+UPDATE schools SET status = 'INACTIVE' WHERE id = 9002;
+SELECT pg_temp.act_as('student_card');
+SELECT pg_temp.expect_count('Card: an inactive school is not shown', 'SELECT count(*) FROM schools', 1);
+SELECT pg_temp.act_as('system');
+UPDATE schools SET status = 'ACTIVE' WHERE id = 9002;
+SELECT pg_temp.act_as('public');
+SELECT pg_temp.expect_count('The normal public scope sees no students even with card settings', 'SELECT count(*) FROM students', 0);
+SELECT set_config('app.card_cnic', '', true), set_config('app.card_dob', '', true);
+SELECT pg_temp.act_as('school_admin', '9001');
+SELECT pg_temp.expect_count('Card attempt log is platform-only', 'SELECT count(*) FROM card_lookups', 0);
 
 -- Stop with an error if any check failed.
 DO $$

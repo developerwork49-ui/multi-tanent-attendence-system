@@ -4,7 +4,8 @@ import { Suspense } from "react";
 import { requireSuperAdmin } from "@/lib/auth/dal";
 import { platformDb } from "@/lib/db";
 import { formatBytes } from "@/lib/format";
-import { growth, measureDatabase, schoolEstimates, snapshotIfStale } from "@/lib/db-monitor";
+import { growth, measureDatabase, snapshotIfStale } from "@/lib/db-monitor";
+import { databaseBreakdown, measureAllSchools } from "@/lib/storage";
 import { PLATFORM_TIME_ZONE } from "@/lib/platform";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { ActionButton } from "@/components/action-button";
@@ -41,7 +42,19 @@ async function Content() {
       await snapshotIfStale(tx, 20, m);
       const settings = await tx.platformSettings.findUnique({ where: { id: 1 }, select: { dbLimitBytes: true } });
       const limit = settings?.dbLimitBytes ? Number(settings.dbLimitBytes) : null;
-      const [g, est] = await Promise.all([growth(tx, limit, m.databaseBytes), schoolEstimates(tx, m)]);
+      const g = await growth(tx, limit, m.databaseBytes);
+      const [usage, breakdown, schools] = [await measureAllSchools(tx), await databaseBreakdown(tx), await tx.school.findMany({ select: { id: true, name: true, status: true } })];
+      const est = {
+        schools: schools
+          .map((s) => {
+            const u = usage.get(s.id);
+            const rows = (t: string) => u?.tables.find((x) => x.name === t)?.rows ?? 0;
+            return { schoolId: s.id, name: s.name, status: s.status, students: rows("students"), attendance: rows("attendance"), photoBytes: u?.photos ?? 0, bytes: u?.total ?? 0 };
+          })
+          .sort((a, b) => b.bytes - a.bytes),
+        platformBytes: breakdown.platform,
+        otherBytes: breakdown.system,
+      };
       return { m, limit, g, est };
     },
     { timeout: 60_000 },
@@ -129,7 +142,7 @@ async function Content() {
         <Card className="lg:col-span-3">
           <CardHeader
             title="Size per school"
-            description="Estimate: each school's share of every table's real size, by its share of the rows (photos by their bytes). Not exact."
+            description="Each school's share of every table's real size (data + indexes + overhead), by its share of the rows; photos by their bytes. The same numbers as the Storage page and the school's Data page."
           />
           {est.schools.length === 0 ? (
             <EmptyState>No schools yet.</EmptyState>
@@ -142,7 +155,7 @@ async function Content() {
                     <th scope="col" className={`${th} text-right`}>Students</th>
                     <th scope="col" className={`${th} text-right`}>Attendance rows</th>
                     <th scope="col" className={`${th} text-right`}>Photos</th>
-                    <th scope="col" className={`${th} text-right`}>Estimated size</th>
+                    <th scope="col" className={`${th} text-right`}>Size</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100">
@@ -162,7 +175,7 @@ async function Content() {
                       <td className={`${td} text-right tabular-nums text-zinc-600`}>{s.attendance.toLocaleString("en-US")}</td>
                       <td className={`${td} text-right tabular-nums text-zinc-600`}>{formatBytes(s.photoBytes)}</td>
                       <td className={`${td} text-right tabular-nums text-zinc-950`}>
-                        ≈ {formatBytes(s.bytes)} <span className="text-xs text-zinc-500">({pct(s.bytes, m.databaseBytes)})</span>
+                        {formatBytes(s.bytes)} <span className="text-xs text-zinc-500">({pct(s.bytes, m.databaseBytes)})</span>
                       </td>
                     </tr>
                   ))}

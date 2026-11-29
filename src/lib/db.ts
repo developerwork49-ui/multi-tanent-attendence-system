@@ -6,6 +6,7 @@ import {
   withPlatformScope,
   withPublicScope,
   withSchoolScope,
+  withStudentCardScope,
   withSystemScope,
   type Tx,
 } from "@/lib/db-scope";
@@ -69,6 +70,12 @@ export async function platformDb<T>(
 export async function publicDb<T>(fn: (tx: Tx) => Promise<T>, options?: Options & { requestTokenHash?: string }) {
   await io();
   return withPublicScope(prisma, fn, options);
+}
+
+/** Public student card: one student by CNIC + date of birth, read-only (see db-scope). */
+export async function studentCardDb<T>(cnic: string, dob: string, fn: (tx: Tx) => Promise<T>) {
+  await io();
+  return withStudentCardScope(prisma, cnic, dob, fn);
 }
 
 /**

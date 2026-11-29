@@ -20,7 +20,7 @@ import { StudentLimitError, assertStudentRoom } from "@/lib/student-limit";
  * every other school's rows invisible and unwritable.
  */
 
-const FIELDS = ["studentCode", "fullName", "classGroupId", "rollNo", "guardianName", "guardianPhone", "gender", "dateOfBirth"] as const;
+const FIELDS = ["studentCode", "fullName", "cnic", "classGroupId", "rollNo", "guardianName", "guardianPhone", "gender", "dateOfBirth"] as const;
 
 type StudentInput = ReturnType<typeof studentSchema.parse>;
 
@@ -31,13 +31,15 @@ function toData(input: StudentInput) {
 
 /** Readable message for a unique-rule clash reported by the database. */
 function clashMessage(error: Prisma.PrismaClientKnownRequestError): string {
-  return JSON.stringify(error.meta ?? {}).includes("roll_no") ? "This roll number is already used in this class." : "This GR number is already in use.";
+  const meta = JSON.stringify(error.meta ?? {});
+  if (meta.includes("cnic")) return "This CNIC / B-Form number is already used by another student.";
+  return meta.includes("roll_no") ? "This roll number is already used in this class." : "This GR number is already in use.";
 }
 
 /** Friendly checks shared by create and update. Returns an error state or null. */
 async function checkStudentInput(
   tx: Tx,
-  input: { studentCode: string; classGroupId: number | null; rollNo: string | null },
+  input: { studentCode: string; cnic: string; classGroupId: number | null; rollNo: string | null },
   exceptId?: number,
 ): Promise<FormState | null> {
   const dup = await tx.student.findFirst({
@@ -47,6 +49,14 @@ async function checkStudentInput(
   if (dup) {
     const msg = `This GR number is already used by ${dup.fullName}.`;
     return { error: msg, fieldErrors: { studentCode: [msg] } };
+  }
+  const sameCnic = await tx.student.findFirst({
+    where: { cnic: input.cnic, ...(exceptId && { id: { not: exceptId } }) },
+    select: { fullName: true, studentCode: true },
+  });
+  if (sameCnic) {
+    const msg = `This CNIC / B-Form number is already used by ${sameCnic.fullName} (GR ${sameCnic.studentCode}).`;
+    return { error: msg, fieldErrors: { cnic: [msg] } };
   }
   if (input.rollNo && input.classGroupId !== null) {
     const same = await tx.student.findFirst({

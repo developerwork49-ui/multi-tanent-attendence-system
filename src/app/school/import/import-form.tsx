@@ -23,6 +23,7 @@ export function ImportForm() {
   const [file, setFile] = useState<File | undefined>();
   const [optionsKey, setOptionsKey] = useState("skip|on");
   const formRef = useRef<HTMLFormElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const report = state?.ok ? (state.data as ImportReport) : undefined;
   // A preview only counts for the exact file and options it was made with.
   const [checkedKey, setCheckedKey] = useState("");
@@ -42,6 +43,13 @@ export function ImportForm() {
     fd.set("intent", intent);
     fd.set("lastModified", String(file.lastModified));
     startTransition(() => action(fd));
+  }
+
+  /** Removes the chosen file (e.g. the wrong one) and its check result. */
+  function clearFile() {
+    if (fileRef.current) fileRef.current.value = "";
+    setFile(undefined);
+    setCheckedKey("");
   }
 
   function readOptions() {
@@ -80,6 +88,7 @@ export function ImportForm() {
           <div>
             <label htmlFor="file" className="block text-sm font-medium text-zinc-900">Excel or CSV file</label>
             <input
+              ref={fileRef}
               id="file"
               name="file"
               type="file"
@@ -87,13 +96,24 @@ export function ImportForm() {
               onChange={(e) => setFile(e.target.files?.[0])}
               className="mt-2 block w-full cursor-pointer rounded-lg border-2 border-dashed border-zinc-200 bg-zinc-50 p-3 text-sm text-zinc-600 transition-colors hover:border-zinc-400 file:mr-4 file:cursor-pointer file:rounded-md file:border-0 file:bg-zinc-900 file:px-4 file:py-2 file:text-sm file:font-medium file:text-white"
             />
-            <p className="mt-1 text-xs text-zinc-500">Max 2 MB and 5,000 students per file.</p>
+            {file ? (
+              <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+                <span className="text-zinc-700">
+                  Selected: <span className="font-medium text-zinc-950">{file.name}</span> ({formatBytes(file.size)})
+                </span>
+                <Button type="button" variant="secondary" onClick={clearFile} disabled={pending}>
+                  Clear file
+                </Button>
+              </div>
+            ) : (
+              <p className="mt-1 text-xs text-zinc-500">Max 2 MB and 5,000 students per file. Columns: GR No, Full Name and CNIC / B-Form are required.</p>
+            )}
           </div>
           <fieldset>
             <legend className="text-sm font-medium text-zinc-900">If a GR No. already exists</legend>
             <div className="mt-2 flex flex-wrap gap-x-6 gap-y-2 text-sm text-zinc-700">
               <label className="flex items-center gap-2"><input type="radio" name="mode" value="skip" defaultChecked className="accent-zinc-900" /> Skip that row (keep current data)</label>
-              <label className="flex items-center gap-2"><input type="radio" name="mode" value="update" className="accent-zinc-900" /> Update name and class from the file</label>
+              <label className="flex items-center gap-2"><input type="radio" name="mode" value="update" className="accent-zinc-900" /> Update the student from the file</label>
             </div>
           </fieldset>
           <label className="flex items-center gap-2 text-sm text-zinc-700">

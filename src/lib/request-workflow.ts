@@ -335,25 +335,28 @@ export function paymentRejectedEmail(r: EmailRequest, to: string, reason: string
   };
 }
 
-export function activatedEmail(r: EmailRequest, to: string, plan: Plan, endsOn: string, adminEmail: string | null, platformName: string): OutgoingEmail {
+export function activatedEmail(r: EmailRequest, to: string, plan: Plan, endsOn: string, adminEmail: string | null, platformName: string, base: string): OutgoingEmail {
   const ref = requestRef(r.id);
   return {
     to,
     kind: r.type === "UPGRADE" ? "upgrade.completed" : "school.activated",
     requestId: r.id,
-    subject: r.type === "UPGRADE" ? `Your plan has been changed (${ref})` : `Your school portal is ready (${ref})`,
+    subject: `Your payment has been approved (${ref})`,
     body: [
       `Dear ${r.contactName},`,
       "",
-      "Your payment has been verified.",
+      "Your payment has been approved. Please log in to take the next step.",
+      "",
+      `Log in: ${base}/login`,
+      r.type === "UPGRADE" ? null : `Your sign-in email is ${adminEmail}.`,
+      r.type === "UPGRADE"
+        ? null
+        : `First time? Choose your password first: open your private status link (it is in our first email about ${ref}) and click "Set up your login".`,
+      "",
       r.type === "UPGRADE"
         ? `${r.schoolName} is now on ${planLine(plan)}. All your existing students and attendance are unchanged.`
         : `${r.schoolName} is now active on ${planLine(plan)}.`,
       `The subscription runs until ${endsOn}.`,
-      "",
-      r.type === "UPGRADE"
-        ? null
-        : `To start, open your private status link (it is in our first email about ${ref}) and choose "Set up your login". Your sign-in email is ${adminEmail}.`,
       "",
       platformName,
     ]

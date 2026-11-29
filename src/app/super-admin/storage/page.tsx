@@ -5,7 +5,8 @@ import { requireSuperAdmin } from "@/lib/auth/dal";
 import { platformDb } from "@/lib/db";
 import { formatBytes } from "@/lib/format";
 import { isCurrent } from "@/lib/billing";
-import { describe } from "@/lib/storage";
+import { databaseBreakdown, describe } from "@/lib/storage";
+import { DatabaseBreakdownStats } from "@/components/database-breakdown";
 import { PLATFORM_TIME_ZONE } from "@/lib/platform";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { ActionButton } from "@/components/action-button";
@@ -25,6 +26,7 @@ export default function StoragePage() {
 
 async function Content() {
   const user = await requireSuperAdmin();
+  const breakdown = await platformDb(user, (tx) => databaseBreakdown(tx));
   const schools = await platformDb(user, (tx) =>
     tx.school.findMany({
       orderBy: { storageUsedBytes: "desc" },
@@ -49,7 +51,7 @@ async function Content() {
     const limit = s.storageQuotaOverrideBytes ?? sub?.storageLimitBytes ?? null;
     const total = Number(s.storageUsedBytes);
     const status = describe(
-      { total, students: 0, attendance: 0, photos: 0, other: 0 },
+      { total },
       { limit: limit === null ? null : Number(limit), source: s.storageQuotaOverrideBytes ? "custom" : limit ? "plan" : "none" },
     );
     return { ...s, status };
@@ -64,11 +66,12 @@ async function Content() {
       <PageHeader
         title="Storage"
         eyebrow="Platform"
-        description="Space used by each school against its quota."
+        description="Space each school really takes in the database (data + indexes + overhead), against its quota. Press “Measure all now” to refresh every school."
         actions={<ActionButton action={recalculateAllStorage} fields={{}} label="Measure all now" pendingLabel="Measuring…" variant="primary" />}
       />
+      <DatabaseBreakdownStats b={breakdown} className="mb-6" />
       <StatGrid className="mb-6" cols="grid-cols-2 lg:grid-cols-4">
-        <Stat label="Total used" value={formatBytes(used)} />
+        <Stat label="All schools (last measured)" value={formatBytes(used)} hint="Matches “Schools” above after measuring" />
         <Stat label="Near limit (80%+)" value={warn} tone={warn ? "warning" : "neutral"} />
         <Stat label="Schools full" value={full} tone={full ? "bad" : "neutral"} />
         <Stat label="Last measured" value={<span className="text-base font-medium">{oldest ? formatDateTime(oldest, PLATFORM_TIME_ZONE) : "—"}</span>} />

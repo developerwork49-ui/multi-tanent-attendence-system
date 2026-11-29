@@ -23,6 +23,7 @@ export default function StudentsPage({ searchParams }: PageProps<"/school/studen
         title="Students"
         actions={
           <>
+            <ButtonLink href="/school/cards" variant="secondary">Print cards</ButtonLink>
             <ButtonLink href="/school/import" variant="secondary">Import from Excel</ButtonLink>
             <ButtonLink href="/school/students/new">+ Add student</ButtonLink>
           </>

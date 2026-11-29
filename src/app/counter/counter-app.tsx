@@ -53,6 +53,8 @@ type SyncReply = { ok: true; results: ({ id: string; date: string; result: ScanR
 
 const WEEKDAY = ["S", "M", "T", "W", "T", "F", "S"];
 const HEARTBEAT_MS = 20_000;
+/** Register rows per page: keeps the grid fast on slow counter computers. */
+const PAGE_SIZE = 50;
 const ROSTER_REFRESH_MS = 5 * 60_000;
 
 class SignedOut extends Error {}
@@ -143,7 +145,19 @@ export function CounterApp() {
   const [month, setMonth] = useState<string>("");
   const [marks, setMarks] = useState<Marks>(new Map());
   const [classId, setClassId] = useState<string>("all");
-  const [filter, setFilter] = useState("");
+  const [fName, setFName] = useState("");
+  const [fGr, setFGr] = useState("");
+  const [fRoll, setFRoll] = useState("");
+  const [page, setPage] = useState(1);
+  // The side panel remembers whether it was hidden (per computer). It only
+  // shows after the student list has loaded, so the server markup never differs.
+  const [panelOpen, setPanelOpen] = useState(() => {
+    try {
+      return typeof window === "undefined" || localStorage.getItem("counter.panel") !== "closed";
+    } catch {
+      return true;
+    }
+  });
   const [edit, setEdit] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [recent, setRecent] = useState<Recent[]>([]);
@@ -382,6 +396,18 @@ export function CounterApp() {
     };
   }, [flush]);
 
+  function togglePanel() {
+    setPanelOpen((open) => {
+      try {
+        localStorage.setItem("counter.panel", open ? "closed" : "open");
+      } catch {
+        /* not remembered */
+      }
+      return !open;
+    });
+    setTimeout(() => scanRef.current?.focus(), 0);
+  }
+
   // Back online after starting from the saved list: load the fresh list.
   useEffect(() => {
     if (online && rosterSavedAt) loadRoster(true);
@@ -520,13 +546,19 @@ export function CounterApp() {
 
   const days = useMemo(() => (month ? daysOfMonth(month) : []), [month]);
   const rows = useMemo(() => {
-    const f = filter.trim().toLowerCase();
+    const n = fName.trim().toLowerCase();
+    const g = fGr.trim().toLowerCase();
+    const r = fRoll.trim().toLowerCase();
     return (boot?.students ?? [])
       .filter((s) => s.active)
       .filter((s) => classId === "all" || (classId === "none" ? s.classId === null : s.classId === Number(classId)))
-      .filter((s) => !f || s.name.toLowerCase().includes(f) || s.gr.toLowerCase().includes(f) || (s.roll ?? "").toLowerCase() === f)
+      .filter((s) => (!n || s.name.toLowerCase().includes(n)) && (!g || s.gr.toLowerCase().includes(g)) && (!r || (s.roll ?? "").toLowerCase() === r))
       .sort((a, b) => (className.get(a.classId ?? 0) ?? "~").localeCompare(className.get(b.classId ?? 0) ?? "~") || (a.roll ?? "").localeCompare(b.roll ?? "", undefined, { numeric: true }) || a.name.localeCompare(b.name));
-  }, [boot, classId, filter, className]);
+  }, [boot, classId, fName, fGr, fRoll, className]);
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const current = Math.min(page, pages);
+  const pageRows = useMemo(() => rows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE), [rows, current]);
+  const filtered = classId !== "all" || fName || fGr || fRoll;
 
   if (signedOut) {
     return (
@@ -550,6 +582,43 @@ export function CounterApp() {
   const presentToday = todayDay ? [...marks.values()].filter((r) => r.get(todayDay)?.m === "P").length : 0;
   const activeCount = boot.students.filter((s) => s.active).length;
   const last = recent[0];
+  const scanBox = (compact: boolean) => (
+    <form onSubmit={onScanSubmit} className={compact ? "min-w-64 flex-1" : undefined}>
+      <label htmlFor="scan" className={compact ? "sr-only" : "text-sm font-medium text-zinc-900"}>
+        Scan card, or type GR No., roll no. or name
+      </label>
+      <input
+        id="scan"
+        ref={scanRef}
+        autoFocus
+        autoComplete="off"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder={compact ? "Scan card, or type GR No., roll no. or name…" : "Waiting for a scan…"}
+        className={`${inputBase} block w-full ${compact ? "" : "mt-1.5 py-2.5 text-base"}`}
+      />
+    </form>
+  );
+  const matchList = matches.length > 0 && (
+    <ul className="divide-y divide-zinc-100 overflow-hidden rounded-md border border-zinc-200 bg-white text-sm" aria-label="Matching students">
+      {matches.map((s) => (
+        <li key={s.id} className="flex items-center justify-between gap-2 px-3 py-2">
+          <span className="min-w-0">
+            <span className="block truncate font-medium text-zinc-950">{s.name}</span>
+            <span className="text-xs tabular-nums text-zinc-500">
+              GR {s.gr}
+              {s.roll && ` · Roll ${s.roll}`}
+              {s.classId && ` · ${className.get(s.classId)}`}
+              {!s.active && " · inactive"}
+            </span>
+          </span>
+          <Button type="button" variant="secondary" className="h-8 shrink-0" onClick={() => arrive(s.id)}>
+            Present
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -589,7 +658,8 @@ export function CounterApp() {
       )}
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        {/* Left: scanning and search */}
+        {/* Left: scanning and search (can be hidden for a full-width register) */}
+        {panelOpen && (
         <aside className="flex w-full shrink-0 flex-col gap-4 border-b border-zinc-200 bg-zinc-50 p-4 lg:w-96 lg:border-b-0 lg:border-r">
           <div className="flex items-baseline justify-between">
             <span className="text-sm text-zinc-500">Present today</span>
@@ -598,41 +668,8 @@ export function CounterApp() {
               <span className="text-base font-normal text-zinc-400"> / {activeCount}</span>
             </span>
           </div>
-          <form onSubmit={onScanSubmit}>
-            <label htmlFor="scan" className="text-sm font-medium text-zinc-900">
-              Scan card, or type GR No., roll no. or name
-            </label>
-            <input
-              id="scan"
-              ref={scanRef}
-              autoFocus
-              autoComplete="off"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Waiting for a scan…"
-              className={`${inputBase} mt-1.5 block w-full py-2.5 text-base`}
-            />
-          </form>
-          {matches.length > 0 && (
-            <ul className="divide-y divide-zinc-100 overflow-hidden rounded-md border border-zinc-200 bg-white text-sm" aria-label="Matching students">
-              {matches.map((s) => (
-                <li key={s.id} className="flex items-center justify-between gap-2 px-3 py-2">
-                  <span className="min-w-0">
-                    <span className="block truncate font-medium text-zinc-950">{s.name}</span>
-                    <span className="text-xs tabular-nums text-zinc-500">
-                      GR {s.gr}
-                      {s.roll && ` · Roll ${s.roll}`}
-                      {s.classId && ` · ${className.get(s.classId)}`}
-                      {!s.active && " · inactive"}
-                    </span>
-                  </span>
-                  <Button type="button" variant="secondary" className="h-8 shrink-0" onClick={() => arrive(s.id)}>
-                    Present
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
+          {scanBox(false)}
+          {matchList}
           {last && <ResultCard entry={last} online={online} />}
           <QrCamera onCode={scan} />
           {recent.length > 0 && (
@@ -652,22 +689,30 @@ export function CounterApp() {
             </div>
           )}
         </aside>
+        )}
 
         {/* Right: the register */}
         <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {!panelOpen && (
+            <div className="flex flex-wrap items-start gap-3 border-b border-zinc-200 bg-zinc-50 px-4 py-2.5">
+              {scanBox(true)}
+              {last?.result && (
+                <span className={`self-center text-sm font-medium ${last.result.kind === "ok" ? "text-emerald-700" : last.result.kind === "duplicate" ? "text-zinc-600" : "text-red-600"}`} aria-live="assertive">
+                  {LABEL[last.result.kind]}
+                  {"student" in last.result && `: ${last.result.student.fullName}`}
+                  {"time" in last.result && ` · ${last.result.time}`}
+                </span>
+              )}
+              <span className="ml-auto self-center text-sm text-zinc-500">
+                Present today <span className="font-semibold tabular-nums text-zinc-950">{presentToday}</span> / {activeCount}
+              </span>
+              {matchList && <div className="w-full max-w-xl">{matchList}</div>}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-3 border-b border-zinc-200 px-4 py-2.5">
-            <label className="sr-only" htmlFor="class">
-              Class
-            </label>
-            <select id="class" value={classId} onChange={(e) => setClassId(e.target.value)} className={`${inputBase} w-auto`}>
-              <option value="all">All classes</option>
-              {boot.classes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-              <option value="none">No class</option>
-            </select>
+            <button type="button" onClick={togglePanel} className="h-9 rounded-md px-3 text-sm font-medium text-zinc-700 ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50" aria-expanded={panelOpen}>
+              {panelOpen ? "‹ Hide panel" : "Show panel ›"}
+            </button>
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -698,15 +743,105 @@ export function CounterApp() {
                 →
               </button>
             </div>
-            <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find in register: name, GR No., roll" className={`${inputBase} w-64`} />
-            <span className="text-sm text-zinc-500">{rows.length} students</span>
             <label className={`ml-auto flex items-center gap-2 text-sm ${online ? "text-zinc-700" : "text-zinc-400"}`} title={online ? `Corrections: the last ${COUNTER_EDIT_DAYS} days` : "Corrections need an internet connection"}>
               <input type="checkbox" checked={edit && online} disabled={!online} onChange={(e) => setEdit(e.target.checked)} className={checkClass} />
               Edit marks
             </label>
           </div>
+          {/* Column filters */}
+          <div className="flex flex-wrap items-end gap-3 border-b border-zinc-200 bg-zinc-50/60 px-4 py-2.5">
+            <div>
+              <label htmlFor="f-class" className="block text-xs font-medium text-zinc-500">
+                Class
+              </label>
+              <select
+                id="f-class"
+                value={classId}
+                onChange={(e) => {
+                  setClassId(e.target.value);
+                  setPage(1);
+                }}
+                className={`${inputBase} mt-1 w-auto`}
+              >
+                <option value="all">All classes</option>
+                {boot.classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+                <option value="none">No class</option>
+              </select>
+            </div>
+            {(
+              [
+                ["f-name", "Name", fName, setFName, "w-56"],
+                ["f-gr", "GR No.", fGr, setFGr, "w-32"],
+                ["f-roll", "Roll No.", fRoll, setFRoll, "w-24"],
+              ] as const
+            ).map(([id, label, value, set, width]) => (
+              <div key={id}>
+                <label htmlFor={id} className="block text-xs font-medium text-zinc-500">
+                  {label}
+                </label>
+                <input
+                  id={id}
+                  type="search"
+                  autoComplete="off"
+                  value={value}
+                  onChange={(e) => {
+                    set(e.target.value);
+                    setPage(1);
+                  }}
+                  className={`${inputBase} mt-1 ${width}`}
+                />
+              </div>
+            ))}
+            {filtered && (
+              <button
+                type="button"
+                onClick={() => {
+                  setClassId("all");
+                  setFName("");
+                  setFGr("");
+                  setFRoll("");
+                  setPage(1);
+                }}
+                className="h-9 text-sm font-medium text-zinc-600 hover:text-zinc-950"
+              >
+                Clear filters
+              </button>
+            )}
+            <span className="ml-auto self-center text-sm text-zinc-500">
+              {rows.length.toLocaleString("en-US")} student{rows.length === 1 ? "" : "s"}
+            </span>
+          </div>
 
-          <RegisterTable rows={rows} days={days} today={today} marks={marks} edit={edit && online} className={className} onCycle={cycle} />
+          <RegisterTable rows={pageRows} days={days} today={today} marks={marks} edit={edit && online} className={className} onCycle={cycle} />
+          {rows.length > PAGE_SIZE && (
+            <nav className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 px-4 py-2 text-sm" aria-label="Register pages">
+              <span className="text-zinc-500">
+                Showing {((current - 1) * PAGE_SIZE + 1).toLocaleString("en-US")}–{Math.min(current * PAGE_SIZE, rows.length).toLocaleString("en-US")} of{" "}
+                {rows.length.toLocaleString("en-US")}
+              </span>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setPage(1)} disabled={current === 1} className="h-8 rounded-md px-2.5 ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50 disabled:opacity-40" aria-label="First page">
+                  «
+                </button>
+                <button type="button" onClick={() => setPage(current - 1)} disabled={current === 1} className="h-8 rounded-md px-2.5 ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50 disabled:opacity-40">
+                  ‹ Previous
+                </button>
+                <span className="tabular-nums text-zinc-700">
+                  Page {current} of {pages}
+                </span>
+                <button type="button" onClick={() => setPage(current + 1)} disabled={current === pages} className="h-8 rounded-md px-2.5 ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50 disabled:opacity-40">
+                  Next ›
+                </button>
+                <button type="button" onClick={() => setPage(pages)} disabled={current === pages} className="h-8 rounded-md px-2.5 ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50 disabled:opacity-40" aria-label="Last page">
+                  »
+                </button>
+              </div>
+            </nav>
+          )}
         </section>
       </div>
     </div>
@@ -736,11 +871,17 @@ const RegisterTable = memo(function RegisterTable({
       <table className="border-separate border-spacing-0 text-xs">
         <thead>
           <tr>
-            <th scope="col" className="sticky left-0 top-0 z-30 min-w-52 border-b border-r border-zinc-200 bg-zinc-50 px-3 py-2 text-left font-medium text-zinc-500">
-              Student
+            <th scope="col" className="sticky left-0 top-0 z-30 min-w-48 border-b border-r border-zinc-200 bg-zinc-50 px-3 py-2 text-left font-medium text-zinc-500">
+              Name
+            </th>
+            <th scope="col" className="sticky top-0 z-20 border-b border-r border-zinc-200 bg-zinc-50 px-2 py-2 text-left font-medium text-zinc-500">
+              Class
             </th>
             <th scope="col" className="sticky top-0 z-20 border-b border-r border-zinc-200 bg-zinc-50 px-2 py-2 text-left font-medium text-zinc-500">
               GR No.
+            </th>
+            <th scope="col" className="sticky top-0 z-20 border-b border-r border-zinc-200 bg-zinc-50 px-2 py-2 text-left font-medium text-zinc-500">
+              Roll
             </th>
             {days.map((d) => {
               const day = Number(d.slice(8));
@@ -774,13 +915,11 @@ const RegisterTable = memo(function RegisterTable({
             return (
               <tr key={s.id} className="group">
                 <th scope="row" className="sticky left-0 z-10 border-b border-r border-zinc-200 bg-white px-3 py-1 text-left font-normal group-hover:bg-zinc-50">
-                  <span className="block max-w-52 truncate text-[13px] font-medium text-zinc-950">{s.name}</span>
-                  <span className="text-[11px] text-zinc-500">
-                    {s.classId ? className.get(s.classId) : "No class"}
-                    {s.roll && ` · Roll ${s.roll}`}
-                  </span>
+                  <span className="block max-w-48 truncate text-[13px] font-medium text-zinc-950">{s.name}</span>
                 </th>
+                <td className="whitespace-nowrap border-b border-r border-zinc-100 px-2 text-zinc-600">{s.classId ? className.get(s.classId) : "—"}</td>
                 <td className="whitespace-nowrap border-b border-r border-zinc-100 px-2 tabular-nums text-zinc-600">{s.gr}</td>
+                <td className="whitespace-nowrap border-b border-r border-zinc-100 px-2 tabular-nums text-zinc-600">{s.roll ?? "—"}</td>
                 {days.map((d) => {
                   const day = Number(d.slice(8));
                   const v = row?.get(day);

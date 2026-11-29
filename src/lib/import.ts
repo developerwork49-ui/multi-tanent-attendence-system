@@ -1,6 +1,7 @@
 import "server-only";
 import { readSheet } from "read-excel-file/node";
 import {
+  cnic as cnicSchema,
   className as classNameSchema,
   guardianPhone as phoneSchema,
   rollNo as rollSchema,
@@ -27,17 +28,23 @@ export type ParsedRow = {
   rollNo: string | null;
   guardianName: string | null;
   guardianPhone: string | null;
+  /** Required: 12345-1234567-1. */
+  cnic: string | null;
+  /** Optional: YYYY-MM-DD. */
+  dateOfBirth: string | null;
   errors: string[];
 };
 
 export class ImportFileError extends Error {}
 
-type Column = "studentCode" | "fullName" | "className" | "section" | "rollNo" | "guardianName" | "guardianPhone";
+type Column = "studentCode" | "fullName" | "cnic" | "className" | "section" | "rollNo" | "guardianName" | "guardianPhone" | "dateOfBirth";
 
 /** Accepted header names (compared lowercase, without spaces/punctuation). */
 const HEADERS: Record<Column, string[]> = {
   studentCode: ["grno", "grnumber", "grnum", "gr", "generalregisterno", "studentid", "studentcode", "id", "admissionno", "admissionnumber", "regno", "registrationno", "code"],
   fullName: ["fullname", "name", "studentname", "studentfullname"],
+  cnic: ["cnic", "cnicbform", "cnicbformno", "cnicno", "cnicnumber", "bform", "bformno", "bformnumber", "cnicorbform", "nic", "nicno"],
+  dateOfBirth: ["dateofbirth", "dob", "birthdate", "birthday", "dateofbirthddmmyyyy", "dateofbirthyyyymmdd"],
   className: ["class", "classname", "classsection", "grade", "group"],
   section: ["section", "sec"],
   rollNo: ["rollno", "rollnumber", "roll"],
@@ -52,6 +59,19 @@ function cellText(v: unknown): string {
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   if (typeof v === "number") return Number.isInteger(v) ? String(v) : String(v);
   return String(v).replace(/ /g, " ").trim();
+}
+
+/** "2014-05-03", "03/05/2014" or "3-5-2014" (day first) -> "2014-05-03"; null if not a real date. */
+export function parseDate(raw: string): string | null {
+  const v = raw.trim();
+  let y: number, m: number, d: number;
+  let r = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(v);
+  if (r) [y, m, d] = [Number(r[1]), Number(r[2]), Number(r[3])];
+  else if ((r = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(v))) [d, m, y] = [Number(r[1]), Number(r[2]), Number(r[3])];
+  else return null;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d || y < 1950 || y > 2100) return null;
+  return dt.toISOString().slice(0, 10);
 }
 
 /** Minimal RFC 4180 CSV reader: quotes, "" escapes, CRLF, and , ; or tab as separator. */
@@ -128,10 +148,10 @@ export function checkRows(table: string[][]): { rows: ParsedRow[]; hasClassColum
   for (const key of Object.keys(HEADERS) as Column[]) {
     col[key] = header.findIndex((h) => HEADERS[key].includes(h));
   }
-  const missing = [col.studentCode === -1 && "GR No", col.fullName === -1 && "Full Name"].filter(Boolean);
+  const missing = [col.studentCode === -1 && "GR No", col.fullName === -1 && "Full Name", col.cnic === -1 && "CNIC / B-Form"].filter(Boolean);
   if (missing.length) {
     throw new ImportFileError(
-      `Column${missing.length > 1 ? "s" : ""} not found: ${missing.join(", ")}. The first row must contain the column names from the template (GR No, Full Name, Class, Section…).`,
+      `Column${missing.length > 1 ? "s" : ""} not found: ${missing.join(", ")}. The first row must contain the column names from the template (GR No, Full Name, CNIC / B-Form, Class, Section…). Download the new template.`,
     );
   }
   // A file with only a "Section" column (no Class column) uses it as the class name.
@@ -160,11 +180,16 @@ export function checkRows(table: string[][]): { rows: ParsedRow[]; hasClassColum
     const roll = rollSchema.safeParse(raw(col.rollNo));
     const gName = raw(col.guardianName).replace(/\s+/g, " ").slice(0, 200) || null;
     const gPhone = phoneSchema.safeParse(raw(col.guardianPhone));
+    const cnic = cnicSchema.safeParse(raw(col.cnic));
+    const dobRaw = raw(col.dateOfBirth);
+    const dob = dobRaw ? parseDate(dobRaw) : null;
     if (!code.success) errors.push(`GR No: ${code.error.issues[0].message}`);
     if (!fullName.success) errors.push(`Name: ${fullName.error.issues[0].message}`);
     if (cls && !cls.success) errors.push(`Class: ${cls.error.issues[0].message}`);
     if (!roll.success) errors.push(`Roll No: ${roll.error.issues[0].message}`);
     if (!gPhone.success) errors.push(`Guardian Phone: ${gPhone.error.issues[0].message}`);
+    if (!cnic.success) errors.push(`CNIC / B-Form: ${cnic.error.issues[0].message}`);
+    if (dobRaw && !dob) errors.push("Date of Birth: use a date like 2014-05-03 or 03/05/2014.");
     if (roll.success && roll.data && !classRaw) errors.push("Roll No needs a Class.");
     rows.push({
       line: i + 1,
@@ -174,6 +199,8 @@ export function checkRows(table: string[][]): { rows: ParsedRow[]; hasClassColum
       rollNo: roll.success ? roll.data : null,
       guardianName: gName,
       guardianPhone: gPhone.success ? gPhone.data : null,
+      cnic: cnic.success ? cnic.data : null,
+      dateOfBirth: dob,
       errors,
     });
   }
@@ -190,6 +217,14 @@ export function checkRows(table: string[][]): { rows: ParsedRow[]; hasClassColum
     if (!r.rollNo || !r.className) continue;
     const lines = rolls.get(`${r.className.toLowerCase()}|${r.rollNo.toLowerCase()}`);
     if (lines && lines.length > 1) r.errors.push(`Roll No ${r.rollNo} appears more than once in ${r.className} (rows ${lines.join(", ")}).`);
+  }
+
+  // The same CNIC twice in the file: flag every copy.
+  const cnics = new Map<string, number[]>();
+  for (const r of rows) if (r.cnic) cnics.set(r.cnic, [...(cnics.get(r.cnic) ?? []), r.line]);
+  for (const r of rows) {
+    const lines = r.cnic ? cnics.get(r.cnic) : undefined;
+    if (lines && lines.length > 1) r.errors.push(`CNIC ${r.cnic} appears more than once in the file (rows ${lines.join(", ")}).`);
   }
 
   // The same GR number twice in the file: flag every copy.
@@ -209,8 +244,8 @@ export function checkRows(table: string[][]): { rows: ParsedRow[]; hasClassColum
 }
 
 /** Column headers and example rows for the template. */
-export const TEMPLATE_HEADERS = ["GR No", "Full Name", "Class", "Section", "Roll No", "Guardian Name", "Guardian Phone"] as const;
+export const TEMPLATE_HEADERS = ["GR No", "Full Name", "CNIC / B-Form", "Date of Birth", "Class", "Section", "Roll No", "Guardian Name", "Guardian Phone"] as const;
 export const TEMPLATE_EXAMPLES = [
-  ["1001", "Ayesha Khan", "Grade 5", "A", "1", "Imran Khan", "0300 1234567"],
-  ["1002", "Muhammad Ali", "Grade 5", "B", "1", "Ali Raza", ""],
+  ["1001", "Ayesha Khan", "35202-1234567-2", "2014-05-03", "Grade 5", "A", "1", "Imran Khan", "0300 1234567"],
+  ["1002", "Muhammad Ali", "35202-7654321-1", "2014-09-21", "Grade 5", "B", "1", "Ali Raza", ""],
 ];

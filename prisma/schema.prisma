@@ -129,10 +129,6 @@ model School {
   storageUsedBytes          BigInt    @default(0) @map("storage_used_bytes")
   storageCalculatedAt       DateTime? @map("storage_calculated_at") @db.Timestamptz(3)
 
-  /// Demo / load-test school: shown with a "Demo" label and removed with
-  /// everything it owns by "Remove demo data" (Super Admin).
-  isDemo Boolean @default(false) @map("is_demo")
-
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -148,7 +144,6 @@ model School {
   notificationReads  NotificationRead[]
   requests           SubscriptionRequest[]
   paymentSubmissions PaymentSubmission[]
-  teachers           Teacher[]
   counterDevices     CounterDevice[]
   scanEvents         ScanEvent[]
   attendanceDays     AttendanceDay[]
@@ -223,8 +218,6 @@ model Plan {
   /// Inactive plans stay attached to existing subscriptions but can't be
   /// chosen for new ones, and are hidden from the public pricing page.
   isActive          Boolean       @default(true) @map("is_active")
-  /// Internal plan used only by demo schools (removed with the demo data).
-  isDemo            Boolean       @default(false) @map("is_demo")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -322,7 +315,6 @@ model ClassGroup {
 
   school   School    @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   students Student[]
-  teachers Teacher[]
 
   @@unique([schoolId, name])
   @@unique([schoolId, id])
@@ -345,6 +337,10 @@ model Student {
   guardianPhone String?        @map("guardian_phone") @db.VarChar(40)
   gender        StudentGender?
   dateOfBirth   DateTime?      @map("date_of_birth") @db.Date
+  /// CNIC / B-Form number, always stored as 12345-1234567-1. Required for
+  /// new and edited students (older rows may still be empty). Unique within
+  /// the school. With the date of birth it unlocks the public student card.
+  cnic          String?        @db.VarChar(15)
 
   /// Location of the optional photo in file storage (not the image itself).
   photoKey   String? @map("photo_key") @db.VarChar(300)
@@ -369,6 +365,8 @@ model Student {
   @@unique([schoolId, id])
   @@index([schoolId, classGroupId, fullName])
   @@index([schoolId, fullName])
+  @@unique([schoolId, cnic])
+  @@index([cnic])
   @@map("students")
 }
 
@@ -831,35 +829,6 @@ model PaymentSubmission {
 //  School Admin: teachers and school settings
 // ---------------------------------------------------------------------
 
-model Teacher {
-  id            Int       @id @default(autoincrement())
-  schoolId      Int       @map("school_id")
-  fullName      String    @map("full_name") @db.VarChar(200)
-  /// The school's own staff number (unique within the school when set).
-  employeeCode  String?   @map("employee_code") @db.VarChar(50)
-  phone         String?   @db.VarChar(40)
-  /// Always stored lowercase (CHECK constraint).
-  email         String?   @db.VarChar(254)
-  subjects      String?   @db.VarChar(300)
-  qualification String?   @db.VarChar(200)
-  /// Class section this teacher is the class teacher of (optional).
-  classGroupId  Int?      @map("class_group_id")
-  joinedOn      DateTime? @map("joined_on") @db.Date
-  isActive      Boolean   @default(true) @map("is_active")
-  notes         String?   @db.VarChar(1000)
-
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  school     School      @relation(fields: [schoolId], references: [id], onDelete: Restrict)
-  /// Composite link: the class must belong to the SAME school.
-  classGroup ClassGroup? @relation(fields: [schoolId, classGroupId], references: [schoolId, id], onDelete: Restrict)
-
-  @@unique([schoolId, employeeCode])
-  @@index([schoolId, fullName])
-  @@map("teachers")
-}
-
 /// Settings a School Admin manages for their own school (kept apart from
 /// the platform-controlled `schools` row, so the database can let School
 /// Admins edit these without touching plan, quota or status).
@@ -899,4 +868,18 @@ model DbSizeSnapshot {
 
   @@index([takenAt])
   @@map("db_size_snapshots")
+}
+
+/// Attempts on the public student-card page (rate limiting only). Holds
+/// hashes, never the CNIC or IP address itself. Old rows are pruned.
+model CardLookup {
+  id        Int      @id @default(autoincrement())
+  ipHash    String   @map("ip_hash") @db.Char(64)
+  cnicHash  String   @map("cnic_hash") @db.Char(64)
+  found     Boolean
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([ipHash, createdAt])
+  @@index([cnicHash, createdAt])
+  @@map("card_lookups")
 }

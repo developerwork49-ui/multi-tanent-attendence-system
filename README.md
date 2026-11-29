@@ -52,14 +52,15 @@ Forgot a password? `npm run reset-password` (asks for the email and a new hidden
 | `/super-admin/schools` | Super Admin | Create/edit schools, School Admins, subscription, payments |
 | `/super-admin/plans`, `/subscriptions`, `/payments`, `/storage` | Super Admin | Billing and storage overview |
 | `/super-admin/database` | Super Admin | Real PostgreSQL sizes per table, daily growth, plan limit and "full in N days", per-school size estimates, and which database role the app uses |
-| `/super-admin/demo` | Super Admin | Create a complete demo school (logins shown once) / remove all demo data |
 | `/super-admin/notifications` | Super Admin | Send messages to one school or all schools; see who read them |
 | `/super-admin/settings` | Super Admin | Platform name, support contact, upgrade message, default time zone |
 | `/school` | School Admin | Dashboard: present today, 7-day chart, storage, subscription |
 | `/school/scan` | School Admin | QR attendance: camera, or a USB/Bluetooth handheld scanner |
 | `/school/attendance` | School Admin | Monthly register, manual edits, CSV export, today's closing status (close / reopen a day) |
 | `/school/counters` | School Admin | Counter logins (create, new password, disable) and counter computers (last contact, scans not sent yet, retire) |
-| `/school/teachers`, `/reports`, `/settings` | School Admin | Teachers, attendance reports, attendance schedule and school profile (classes have sections, students have GR No. and roll numbers) |
+| `/school/reports`, `/settings` | School Admin | Attendance reports, attendance schedule and school profile (classes have sections; students have GR No., roll number and CNIC / B-Form) |
+| `/school/data` | School Admin | The school's real database usage: data, indexes and overhead, by area and by table, against the quota |
+| `/student-card` | Students (public) | Stand-alone page: CNIC / B-Form + date of birth → the student's name, class, roll no. and school; the student adds a photo **in the browser only** (never uploaded) and prints or saves the ID card |
 | `/counter` | Counter login | Full-screen attendance counter: handheld scanner or webcam, search by GR No./roll/name, spreadsheet register. Works offline (installable). |
 | `/school/students`, `/classes`, `/import`, `/cards` | School Admin | Students, classes, Excel/CSV import, printable cards |
 | `/school/notifications` | School Admin | Messages from the platform (unread badge in the menu), account alerts, support contact |
@@ -82,11 +83,15 @@ Forgot a password? `npm run reset-password` (asks for the email and a new hidden
 - **Counter logins** (role `COUNTER`) belong to one school. They can mark attendance and correct the register for the last 7 days. They can never add or change students. A School Admin can create only counter logins, never other admins (enforced by the database).
 - **Offline counter**: every arrival is saved on the computer first (IndexedDB) with its own id and sent when there is internet. Sending it twice changes nothing. Device clocks are corrected, and the window is checked at the **arrival** time, so scans made in time still count when they arrive late. Scans older than 31 days are not applied.
 - **Closing a day** (absent marks): after the window closes, students without a mark become absent (`AUTO`), but only when attendance was taken that day and **every counter computer in use has sent all its scans**. Computers not seen for 7 days, or retired ones, don't count. The School Admin can close a day anyway or reopen it. A scan made inside the window always replaces an automatic absent. A manual absent made after the arrival stands.
-- **Demo data** (`is_demo`) is labelled and removable in one step. The audit log is append-only; the only exception is a demo school's own entries when it is removed.
+- **The audit log is append-only**: nobody (not even the Super Admin) can delete entries.
+- **Storage is measured on the live database**: PostgreSQL's real table sizes (data + indexes + overhead such as TOAST and free-space maps). A school's part of a table is its share of the rows (photos: their exact bytes). Schools + platform + system always add up to the database size (Super Admin dashboard and Storage page).
+- **CNIC / B-Form** (13 digits, saved as `12345-1234567-1`) is required when adding or editing a student and in imports; unique within a school.
+- **Student card page** (`/student-card`): shows only an active student whose CNIC **and** date of birth both match (its own database scope), only the text printed on the card (no QR code, no contact details), with limits of 15 lookups per network and 5 failed tries per CNIC per hour.
+- **Email**: every email is saved in the outbox and sent by SMTP (e.g. Gmail with an App Password) when `SMTP_USER`/`SMTP_PASS` are set; failed sends are retried by the daily job and from Super Admin → Emails. Approving a payment emails the customer: "Your payment has been approved. Please log in to take the next step."
 - **Database roles**: in production the app should connect with the limited role `attendance_runtime` (it can only read and change rows; Row-Level Security always applies). See `docs/deployment.md`.
 
 ## Not done yet
 
 - Switching production to the limited database role: a one-time step in the Neon console and Vercel (`docs/deployment.md`).
 - `CRON_SECRET` in Vercel, to turn on the daily job (closing finished days, measuring the database).
-- Email delivery (Resend, once a sending domain exists). Until then every email is kept in the outbox at `/super-admin/emails`. Set `APP_URL` (e.g. `https://your-domain.com`) so links inside emails point to the right address.
+- Email delivery needs `SMTP_USER` and `SMTP_PASS` in Vercel (see `docs/deployment.md`). Set `APP_URL` (e.g. `https://your-domain.com`) so links inside emails point to the right address.

@@ -30,7 +30,7 @@ test("full flow: new school -> plan -> import -> cards -> scan -> register", asy
   // 2. The School Admin signs in and imports students from a CSV file.
   const admin = new Client();
   assert.equal((await admin.login(adminEmail, adminPassword)).status, 303);
-  const csv = "Student ID,Full Name,Class\r\n2001,Hina Malik,Grade 3\r\n2002,Omar Farooq,Grade 3\r\n2003,Zara Sheikh,Grade 4\r\n";
+  const csv = "Student ID,Full Name,CNIC,Class\r\n2001,Hina Malik,35202-1000001-1,Grade 3\r\n2002,Omar Farooq,35202-1000002-1,Grade 3\r\n2003,Zara Sheikh,35202-1000003-1,Grade 4\r\n";
   const file = new File([csv], "class-list.csv", { type: "text/csv" });
   const preview = await admin.action<{ data: ImportReport }>("/school/import", "importStudents", [undefined, new Form({ file, intent: "preview", mode: "skip", createClasses: "on", lastModified: "1" })]);
   assert.equal(preview.result.data.create, 3);

@@ -16,8 +16,8 @@ Neon branch (create one in the Neon console, run `npx prisma migrate deploy`
 against it, start the app with that branch's URL as `DATABASE_URL`, and run
 the test with the same `DATABASE_URL`).
 
-The test school is flagged as demo data (`is_demo`) and removed at the end
-(with `--keep` it stays; remove it under Super Admin → Demo data).
+The test school uses the e2e test marker (slug `e2e-load-…`) and is removed
+at the end (with `--keep` it stays until the next `npm run test:e2e`).
 
 ## Scenarios
 

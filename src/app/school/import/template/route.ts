@@ -28,7 +28,7 @@ export async function GET(req: Request) {
     {
       sheet: "Students",
       data: [head, ...TEMPLATE_EXAMPLES.map((r) => r.map((v) => ({ value: v, type: String })))],
-      columns: [{ width: 14 }, { width: 30 }, { width: 16 }, { width: 10 }, { width: 10 }, { width: 28 }, { width: 18 }],
+      columns: [{ width: 14 }, { width: 30 }, { width: 18 }, { width: 14 }, { width: 16 }, { width: 10 }, { width: 10 }, { width: 28 }, { width: 18 }],
       stickyRowsCount: 1,
     },
     {
@@ -39,6 +39,8 @@ export async function GET(req: Request) {
         ["2. One student per row. Replace the two example rows with your students."],
         ["3. GR No: required, unique in your school (General Register / admission number)."],
         ["4. Full Name: required."],
+        ["   CNIC / B-Form: required, 13 digits (e.g. 35202-1234567-2), unique in your school."],
+        ["   Date of Birth: optional (e.g. 2014-05-03 or 03/05/2014). Needed for the student's self-service ID card."],
         ["5. Class and Section: optional (e.g. Grade 5 and A). New classes can be created during import."],
         ["   You can also write the full name in the Class column, e.g. Grade 5 - A, and leave Section empty."],
         ["6. Roll No: optional, unique within a class section. Guardian Name and Guardian Phone: optional."],

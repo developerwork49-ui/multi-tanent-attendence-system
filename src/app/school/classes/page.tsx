@@ -24,16 +24,15 @@ export default function ClassesPage() {
 
 async function Content() {
   const user = await requireSchoolAdmin();
-  const { classes, allCounts, teachers } = await schoolDb(user, async (tx) => {
-    const [classes, allCounts, teachers] = await Promise.all([
+  const { classes, allCounts } = await schoolDb(user, async (tx) => {
+    const [classes, allCounts] = await Promise.all([
       tx.classGroup.findMany({
         orderBy: [{ isActive: "desc" }, { sortOrder: "asc" }, { grade: "asc" }, { section: "asc" }],
         include: { _count: { select: { students: { where: { status: "ACTIVE" } } } } },
       }),
       tx.student.groupBy({ by: ["classGroupId"], _count: { _all: true } }),
-      tx.teacher.findMany({ where: { isActive: true, classGroupId: { not: null } }, select: { id: true, fullName: true, classGroupId: true } }),
     ]);
-    return { classes, allCounts, teachers };
+    return { classes, allCounts };
   });
   const anyStudents = (id: number) => (allCounts.find((c) => c.classGroupId === id)?._count._all ?? 0) > 0;
   const grades = [...new Set(classes.map((c) => c.grade))];
@@ -55,7 +54,6 @@ async function Content() {
                 <tr className={theadRow}>
                   <th scope="col" className={th}>Class / section</th>
                   <th scope="col" className={`${th} text-right`}>Active students</th>
-                  <th scope="col" className={th}>Class teacher</th>
                   <th scope="col" className={th}>Order</th>
                   <th scope="col" className={th}>Actions</th>
                 </tr>
@@ -85,12 +83,6 @@ async function Content() {
                         )}
                       </td>
                       <td className={`${td} text-right tabular-nums`}>{c._count.students}</td>
-                      <td className={`${td} text-zinc-600`}>
-                        {teachers
-                          .filter((t) => t.classGroupId === c.id)
-                          .map((t) => t.fullName)
-                          .join(", ") || "—"}
-                      </td>
                       <td className={`${td} tabular-nums text-zinc-600`}>{c.sortOrder}</td>
                       <td className={td}>
                         <div className="flex flex-wrap items-center gap-3">

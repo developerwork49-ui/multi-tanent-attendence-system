@@ -71,7 +71,6 @@ async function SchoolsList({ searchParams }: { searchParams: PageProps<"/super-a
           name: true,
           slug: true,
           status: true,
-          isDemo: true,
           timezone: true,
           createdAt: true,
           storageUsedBytes: true,
@@ -175,11 +174,6 @@ async function SchoolsList({ searchParams }: { searchParams: PageProps<"/super-a
                         <Link href={`/super-admin/schools/${s.id}`} className={rowLink}>
                           {s.name}
                         </Link>
-                        {s.isDemo && (
-                          <span className="ml-2 align-middle">
-                            <Badge tone="blue">Demo</Badge>
-                          </span>
-                        )}
                         <div className="text-xs text-zinc-500">{s.slug}</div>
                       </div>
                     </div>

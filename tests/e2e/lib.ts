@@ -99,9 +99,28 @@ export function actionId(name: string, fileHint?: string): string {
   return hits[0][0];
 }
 
-/** Marks an argument as FormData for action calls. */
+/** A unique, valid CNIC / B-Form number for test students. */
+let cnicSeq = 0;
+export function testCnic(): string {
+  const n = `${(Date.now() % 1e9).toString().padStart(9, "0")}${(cnicSeq++ % 10000).toString().padStart(4, "0")}`;
+  return `${n.slice(0, 5)}-${n.slice(5, 12)}-${n.slice(12)}`;
+}
+
+/**
+ * Marks an argument as FormData for action calls. Student forms need a
+ * CNIC: when a test fills a student form (studentCode + fullName) without
+ * one, a unique valid CNIC is added, so tests only set it when it matters.
+ */
 export class Form {
-  constructor(public fields: Record<string, string | Blob>) {}
+  constructor(public fields: Record<string, string | Blob>) {
+    if ("studentCode" in fields && "fullName" in fields && !("cnic" in fields)) this.fields = { ...fields, cnic: testCnic() };
+  }
+}
+
+/** Adds a "CNIC / B-Form" column with unique numbers to an import sheet (header row first) that has none. */
+export function withCnic(rows: string[][]): string[][] {
+  if (!rows.length || rows[0].some((h) => /cnic|b-?form/i.test(h))) return rows;
+  return rows.map((r, i) => [...r, i === 0 ? "CNIC / B-Form" : testCnic()]);
 }
 
 export type Res = { status: number; html: string; text: string; location: string | null; headers: Headers };
@@ -295,7 +314,7 @@ export async function cleanup() {
       await tx.$executeRawUnsafe(`DELETE FROM payment_submissions WHERE request_id IN ${requests} OR school_id IN ${schools}`);
       await tx.$executeRawUnsafe(`DELETE FROM subscription_requests WHERE id IN ${requests}`);
       await tx.$executeRawUnsafe(`DELETE FROM contact_messages WHERE id IN ${messages}`);
-      for (const t of ["attendance_days", "scan_events", "counter_devices", "notification_reads", "attendance", "student_photos", "students", "teachers", "school_settings", "class_groups", "payments", "subscriptions"]) {
+      for (const t of ["attendance_days", "scan_events", "counter_devices", "notification_reads", "attendance", "student_photos", "students", "school_settings", "class_groups", "payments", "subscriptions"]) {
         const exists = await tx.$queryRawUnsafe<{ e: boolean }[]>(`SELECT to_regclass('${t}') IS NOT NULL AS e`);
         if (exists[0].e) await tx.$executeRawUnsafe(`DELETE FROM ${t} WHERE school_id IN ${schools}`);
       }

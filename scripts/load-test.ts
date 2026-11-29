@@ -8,9 +8,9 @@
  * (it creates the test school and checks the results there). Never point
  * this at production: use a local database or a separate Neon branch.
  *
- * The test school is flagged is_demo and named "Load test …" (slug
- * e2e-load-…); it is removed at the end unless --keep is given (Super
- * Admin > Demo data can remove it later too).
+ * The test school is named "Load test …" (slug e2e-load-…, the e2e test
+ * marker); it is removed at the end unless --keep is given (the next
+ * `npm run test:e2e` cleanup removes it too).
  *
  * Scenarios
  *   A  morning rush   every student scanned once, counters in parallel,
@@ -56,7 +56,7 @@ async function main() {
   const counter = { email: testEmail("load-counter"), password: testPassword() };
   const school = await sys(
     async (tx) => {
-      const s = await tx.school.create({ data: { name: `Load test ${new Date().toISOString().slice(0, 16)}`, slug: `e2e-load-${uid()}`, timezone: TZ, isDemo: true } });
+      const s = await tx.school.create({ data: { name: `Load test ${new Date().toISOString().slice(0, 16)}`, slug: `e2e-load-${uid()}`, timezone: TZ } });
       await tx.user.createMany({
         data: [
           { role: "SCHOOL_ADMIN", schoolId: s.id, email: admin.email, fullName: "Load Admin", passwordHash: await hashPassword(admin.password) },
@@ -201,7 +201,7 @@ async function main() {
   console.log(`\nRESULTS ${JSON.stringify(results)}`);
 
   if (!KEEP) await cleanup();
-  else console.log(`Kept the test school #${school.id} (remove it via Super Admin > Demo data).`);
+  else console.log(`Kept the test school #${school.id} (the next e2e test run removes it).`);
   await db.$disconnect();
   if (!ok) process.exit(1);
 }

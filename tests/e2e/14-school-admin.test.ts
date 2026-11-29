@@ -1,15 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Client, Form, makeSchool, sys, uid } from "./lib";
+import { Client, Form, makeSchool, sys, uid, withCnic } from "./lib";
 import type { ImportReport } from "../../src/lib/import-types";
 import { qrPayload } from "../../src/lib/students";
 import { fmtMinute, minuteInZone } from "../../src/lib/attendance-window";
 
-const csv = (rows: string[][]) => new Blob([rows.map((r) => r.join(",")).join("\r\n")], { type: "text/csv" });
+const csv = (rows: string[][]) => new Blob([withCnic(rows).map((r) => r.join(",")).join("\r\n")], { type: "text/csv" });
 const file = (blob: Blob, name: string) => new File([blob], name, { type: blob.type });
 const TZ = "Asia/Karachi";
 
-test("School Admin: sections, student details, teachers, schedule, reports (Phase 18)", async (t) => {
+test("School Admin: sections, student details, schedule, reports (Phase 18)", async (t) => {
   const school = await makeSchool({});
   const other = await makeSchool({});
   const a = new Client();
@@ -83,34 +83,6 @@ test("School Admin: sections, student details, teachers, schedule, reports (Phas
     assert.equal(sana.guardianPhone, "0301 7654321");
     const g8 = await sys((tx) => tx.classGroup.findFirstOrThrow({ where: { schoolId: school.id, name: "Grade 8 - C" } }));
     assert.deepEqual([g8.grade, g8.section], ["Grade 8", "C"]);
-  });
-
-  await t.test("teachers: add, edit, class teacher, leave; other schools can't see them", async () => {
-    const bad = await a.action("/school/teachers/new", "saveTeacher", [undefined, new Form({ fullName: "", employeeCode: "", phone: "", email: "x", subjects: "", qualification: "", classGroupId: "", joinedOn: "", notes: "" })]);
-    assert.match(JSON.stringify(bad.result), /Enter the teacher's full name/);
-    assert.match(JSON.stringify(bad.result), /valid email/);
-    const fields = { fullName: "Maryam Siddiqui", employeeCode: "T-07", phone: "0300 5550000", email: "MARYAM@school.example", subjects: "Mathematics", qualification: "M.Sc.", classGroupId: String(sectionA), joinedOn: "2020-08-01", notes: "" };
-    const ok = await a.action("/school/teachers/new", "saveTeacher", [undefined, new Form(fields)]);
-    assert.match(ok.redirect ?? "", /\/school\/teachers\/\d+\?created=1/);
-    const tch = await sys((tx) => tx.teacher.findFirstOrThrow({ where: { schoolId: school.id } }));
-    assert.equal(tch.email, "maryam@school.example");
-    assert.equal(tch.classGroupId, sectionA);
-    const dup = await a.action("/school/teachers/new", "saveTeacher", [undefined, new Form({ ...fields, fullName: "Copy", employeeCode: "t-07" })]);
-    assert.match(JSON.stringify(dup.result), /already used by Maryam Siddiqui/);
-    assert.match((await a.get("/school/teachers")).text, /Maryam Siddiqui/);
-    assert.match((await a.get("/school/classes")).text, /Maryam Siddiqui/, "class teacher shown on the class");
-
-    // Another school: the teacher does not exist for them.
-    assert.doesNotMatch((await b.get("/school/teachers")).text, /Maryam Siddiqui/);
-    const steal = await b.action(`/school/teachers/${tch.id}`, "saveTeacher", [undefined, new Form({ ...fields, teacherId: String(tch.id), fullName: "Hacked" })]);
-    assert.match(JSON.stringify(steal.result), /not found|Choose a class/);
-    assert.equal((await sys((tx) => tx.teacher.findUniqueOrThrow({ where: { id: tch.id } }))).fullName, "Maryam Siddiqui");
-
-    const left = await a.action(`/school/teachers/${tch.id}`, "setTeacherActive", [undefined, new Form({ teacherId: String(tch.id), active: "false" })]);
-    assert.equal((left.result as { ok?: boolean }).ok, true);
-    const after = await sys((tx) => tx.teacher.findUniqueOrThrow({ where: { id: tch.id } }));
-    assert.equal(after.isActive, false);
-    assert.equal(after.classGroupId, null, "leaving clears the class-teacher role");
   });
 
   await t.test("the attendance schedule controls when scans count", async () => {

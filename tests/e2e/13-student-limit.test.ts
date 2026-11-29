@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Client, Form, makeSchool, makeSuperAdmin, sys, uid } from "./lib";
+import { Client, Form, makeSchool, makeSuperAdmin, sys, uid, withCnic } from "./lib";
 import type { ImportReport } from "../../src/lib/import-types";
 import { qrPayload } from "../../src/lib/students";
 
-const csv = (rows: string[][]) => new Blob([rows.map((r) => r.join(",")).join("\r\n")], { type: "text/csv" });
+const csv = (rows: string[][]) => new Blob([withCnic(rows).map((r) => r.join(",")).join("\r\n")], { type: "text/csv" });
 const file = (blob: Blob, name: string) => new File([blob], name, { type: blob.type });
 
 test("student limit per plan (Phase 17)", async (t) => {

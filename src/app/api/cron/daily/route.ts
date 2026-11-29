@@ -2,13 +2,15 @@ import { timingSafeEqual } from "node:crypto";
 import { jobSchoolDb, systemDb } from "@/lib/db";
 import { autoFinalize } from "@/lib/finalize";
 import { snapshotIfStale } from "@/lib/db-monitor";
+import { deliverQueued } from "@/lib/email";
 
 /**
  * Daily job (Vercel Cron, see vercel.json):
  *  - closes recent school days that are safe to close, for every active
  *    school (counter syncs and admin page views do the same during the
  *    day; this catches days nobody looked at),
- *  - measures the database size for the growth history.
+ *  - measures the database size for the growth history,
+ *  - retries emails that could not be sent.
  *
  * Runs only when the CRON_SECRET environment variable is set (at least 16
  * characters); Vercel sends it as "Authorization: Bearer <secret>".
@@ -35,5 +37,9 @@ export async function GET(req: Request) {
     console.error("cron snapshot failed", e);
     return false;
   });
-  return Response.json({ ok: true, schools: schools.length, closed, failed, measured }, { headers: { "Cache-Control": "no-store" } });
+  const emails = await deliverQueued({ limit: 100 }).catch((e) => {
+    console.error("cron email retry failed", e);
+    return null;
+  });
+  return Response.json({ ok: true, schools: schools.length, closed, failed, measured, emailsSent: emails?.sent ?? 0 }, { headers: { "Cache-Control": "no-store" } });
 }

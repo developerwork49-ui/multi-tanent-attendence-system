@@ -36,7 +36,7 @@ async function Content() {
               <a href="/school/import/template?format=csv" className="font-medium text-zinc-950 underline decoration-zinc-300 underline-offset-4 hover:decoration-zinc-950" download>CSV</a>
             </>,
           ],
-          ["Fill it in", <>One student per row: <strong className="text-zinc-800">GR No.</strong> and <strong className="text-zinc-800">Full Name</strong> (required); Class, Section, Roll No. and guardian details are optional.</>],
+          ["Fill it in", <>One student per row: <strong className="text-zinc-800">GR No.</strong>, <strong className="text-zinc-800">Full Name</strong> and <strong className="text-zinc-800">CNIC / B-Form</strong> (required); Date of Birth, Class, Section, Roll No. and guardian details are optional.</>],
           ["Check the file", "Nothing is saved yet — you see what happens to every row."],
           ["Import", "All-or-nothing: if anything fails, nothing is saved."],
         ].map(([title, text], i) => (

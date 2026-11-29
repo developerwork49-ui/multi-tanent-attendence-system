@@ -10,7 +10,11 @@ The app runs on Vercel and uses a Neon PostgreSQL database. Pushing to
 | `DATABASE_URL` | Neon **pooled** connection string of the **limited login role** (see below). Until you switch, it is the owner's string. | Yes |
 | `PLATFORM_TIMEZONE` | e.g. `Asia/Karachi`: time zone for Super Admin pages | Recommended |
 | `APP_URL` | e.g. `https://your-domain.com`: used for links inside emails | Recommended |
-| `CRON_SECRET` | A long random text (at least 16 characters). Turns on the daily job `/api/cron/daily`, which closes finished school days and measures the database size. Vercel sends it automatically. | Recommended |
+| `CRON_SECRET` | A long random text (at least 16 characters). Turns on the daily job `/api/cron/daily`, which closes finished school days, measures the database size and retries unsent emails. Vercel sends it automatically. | Recommended |
+| `SMTP_USER` | The Gmail address emails are sent from, e.g. `yourplatform@gmail.com` | For email |
+| `SMTP_PASS` | That Gmail account's **App Password** (16 letters; see below). Never the normal password. | For email |
+| `SMTP_HOST`, `SMTP_PORT` | Only for a provider other than Gmail (defaults `smtp.gmail.com`, `465`) | No |
+| `EMAIL_REPLY_TO` | Where customer replies go (default: `SMTP_USER`) | No |
 
 After changing a variable, redeploy (Deployments → ⋯ → Redeploy).
 
@@ -68,7 +72,24 @@ back in Vercel and redeploy.
 - If a counter computer is replaced or lost, retire it under School →
   Counter logins → Counter computers, so it doesn't delay closing days.
 
-## Email
+## Email (Gmail SMTP)
 
-No email service is connected yet. Every email waits in the outbox (Super
-Admin → Emails). Connecting Resend needs a sending domain.
+1. Sign in to the Gmail account the platform sends from and turn on
+   **2-Step Verification** (Google Account → Security).
+2. Open **App passwords** (Google Account → Security → 2-Step
+   Verification → App passwords), create one named "Attendance", and copy
+   the 16-letter password.
+3. In Vercel set `SMTP_USER` = the Gmail address and `SMTP_PASS` = the App
+   Password, then redeploy.
+4. Check under Super Admin → Emails: it says "Emails are sent from …".
+   "Send waiting emails now" sends anything that was queued before.
+
+Gmail sends up to about 500 emails a day. Every email is also kept in the
+outbox, so nothing is lost if sending fails; failed emails are retried.
+
+## Student card page
+
+Share the link `https://<your-domain>/student-card` with students. It has
+no menu and no links into the app. A student enters their CNIC / B-Form
+number and date of birth (both must be saved for them by the school) and
+adds a photo, which stays in their browser and is never uploaded.

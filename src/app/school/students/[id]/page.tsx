@@ -94,6 +94,7 @@ async function Content({ params, searchParams }: PageProps<"/school/students/[id
                 initial={{
                   studentCode: s.studentCode,
                   fullName: s.fullName,
+                  cnic: s.cnic ?? "",
                   classGroupId: s.classGroupId ? String(s.classGroupId) : "",
                   rollNo: s.rollNo ?? "",
                   guardianName: s.guardianName ?? "",

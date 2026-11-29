@@ -200,6 +200,9 @@ test("request approval, payment, verification and activation (Phase 16)", async 
       assert.equal(r.adminUserId, school.users[0].id);
       const mail = await sys((tx) => tx.emailOutbox.findFirstOrThrow({ where: { requestId: req.id, kind: "school.activated" } }));
       assert.match(mail.body, /Set up your login/);
+      assert.match(mail.body, /Your payment has been approved\. Please log in to take the next step\./);
+      assert.match(mail.subject, /Your payment has been approved/);
+      assert.match(mail.body, /\/login/);
       assert.ok(!mail.body.includes(req.token), "no private link in later emails");
 
       const twice = await admin.action(`/super-admin/requests/${req.id}`, "activateRequest", [undefined, new Form({ ...base, slug: `e2e-${uid()}` })]);

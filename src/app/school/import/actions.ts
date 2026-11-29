@@ -13,6 +13,7 @@ import { newQrToken } from "@/lib/students";
 import { NEW_STUDENT_BYTES, measureUsage, saveUsage, storageStatus } from "@/lib/storage";
 import { limitMessage, studentCapacity } from "@/lib/student-limit";
 import { classDisplayName, splitClassName } from "@/lib/classes";
+import { dateOnlyToDb } from "@/lib/dates";
 
 const PREVIEW_ROWS = 300;
 
@@ -30,6 +31,12 @@ async function planImport(tx: Tx, schoolId: number, rows: ParsedRow[], mode: "sk
     select: { id: true, studentCode: true, fullName: true, classGroup: { select: { name: true } } },
   });
   const byCode = new Map(existing.map((s) => [s.studentCode.toLowerCase(), s]));
+  // CNICs already used by OTHER students of the school.
+  const cnicRows = await tx.student.findMany({
+    where: { cnic: { in: valid.map((r) => r.cnic).filter((c): c is string => !!c) } },
+    select: { cnic: true, studentCode: true, fullName: true },
+  });
+  const cnicOwner = new Map(cnicRows.map((c) => [c.cnic!, c]));
   const classes = await tx.classGroup.findMany({ select: { id: true, name: true } });
   const known = new Set(classes.map((c) => c.name.toLowerCase()));
   const classIdByName = new Map(classes.map((c) => [c.name.toLowerCase(), c.id]));
@@ -58,6 +65,12 @@ async function planImport(tx: Tx, schoolId: number, rows: ParsedRow[], mode: "sk
       const owner = rollOwner.get(`${classIdByName.get(r.className.toLowerCase())}|${r.rollNo.toLowerCase()}`);
       if (owner && owner.studentCode.toLowerCase() !== r.studentCode.toLowerCase()) {
         messages.push(`Roll No ${r.rollNo} is already used by ${owner.fullName} in ${r.className}.`);
+      }
+    }
+    if (messages.length === 0 && r.cnic) {
+      const owner = cnicOwner.get(r.cnic);
+      if (owner && owner.studentCode.toLowerCase() !== r.studentCode.toLowerCase()) {
+        messages.push(`CNIC ${r.cnic} is already used by ${owner.fullName} (GR ${owner.studentCode}).`);
       }
     }
     if (messages.length === 0) {
@@ -181,6 +194,8 @@ export async function importStudents(_prev: FormState, formData: FormData): Prom
               rollNo: r.rollNo,
               guardianName: r.guardianName,
               guardianPhone: r.guardianPhone,
+              cnic: r.cnic,
+              dateOfBirth: r.dateOfBirth ? dateOnlyToDb(r.dateOfBirth) : null,
               qrToken: newQrToken(),
             })),
           });
@@ -196,6 +211,8 @@ export async function importStudents(_prev: FormState, formData: FormData): Prom
               ...(u.row.rollNo && { rollNo: u.row.rollNo }),
               ...(u.row.guardianName && { guardianName: u.row.guardianName }),
               ...(u.row.guardianPhone && { guardianPhone: u.row.guardianPhone }),
+              ...(u.row.cnic && { cnic: u.row.cnic }),
+              ...(u.row.dateOfBirth && { dateOfBirth: dateOnlyToDb(u.row.dateOfBirth) }),
             },
           });
         }
@@ -221,7 +238,11 @@ export async function importStudents(_prev: FormState, formData: FormData): Prom
   } catch (error) {
     if (error instanceof ImportAbort) return { error: error.message };
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      return { error: "Some students were added by someone else at the same time. Nothing was imported — please check the file again." };
+      return {
+        error: JSON.stringify(error.meta ?? {}).includes("cnic")
+          ? "A CNIC in the file is already used by another student of your school. Nothing was imported — check the file again."
+          : "Some students were added by someone else at the same time. Nothing was imported — please check the file again.",
+      };
     }
     console.error("import commit failed", error);
     return { error: "Something went wrong. Nothing was imported (all-or-nothing). Please try again." };

@@ -31,18 +31,26 @@ test("storage and quotas (Phase 11)", async (t) => {
     await a.action(`/school/students/${id}`, "uploadPhoto", [undefined, new Form({ studentId: String(id), photo: JPEG(50_000) })]);
     const after2 = (await sys((tx) => tx.school.findUniqueOrThrow({ where: { id: s.id } }))).storageUsedBytes;
     assert.ok(after2 - after1 >= BigInt(50_000), "photo bytes counted");
-    assert.match((await a.get("/school")).text, /Photos 48\.8 KB/);
+    const data = await a.get("/school/data");
+    assert.match(data.text, /Student photos/);
+    assert.match(data.text, /Indexes/);
   });
 
   await t.test("warning at 80%, full at 100%: adds blocked, attendance still works", async () => {
-    const s = await makeSchool({ quotaMb: 0.01 }); // 10 KB
-    await addStudents(s.id, 30); // ~300 B each: ~8.7 KB of 10 KB (85%)
+    const s = await makeSchool({ quotaMb: 1000 });
+    await addStudents(s.id, 30);
     const a = new Client();
     await a.login(s.admin.email, s.admin.password);
+    // Measure the real usage (data + indexes + overhead), then set the quota around it.
+    await a.get("/school/data");
+    const used = Number((await sys((tx) => tx.school.findUniqueOrThrow({ where: { id: s.id } }))).storageUsedBytes);
+    assert.ok(used > 0);
+    const setQuota = (bytes: number) => sys((tx) => tx.school.update({ where: { id: s.id }, data: { storageQuotaOverrideBytes: BigInt(Math.round(bytes)) } }));
+    await setQuota(used / 0.85); // ~85 % used
     const dash = await a.get("/school");
     assert.match(dash.text, /Storage is \d+(\.\d)?% full/);
 
-    await addStudents(s.id, 8); // over the limit
+    await setQuota(used * 0.9); // over the limit
     const full = await a.get("/school");
     assert.match(full.text, /Storage is full/);
     const add = await a.action("/school/students/new", "createStudent", [undefined, new Form({ studentCode: "NOPE", fullName: "No Room", classGroupId: "" })]);
@@ -90,6 +98,7 @@ test("storage and quotas (Phase 11)", async (t) => {
     assert.ok(sch.storageUsedBytes > BigInt(0));
     assert.ok(sch.storageCalculatedAt);
     assert.match((await c.get("/super-admin/storage")).text, new RegExp(s.name));
+    assert.match((await c.get("/super-admin/storage")).text, /Database size \(live\)/);
     // School Admins cannot run it.
     const a = new Client();
     await a.login(s.admin.email, s.admin.password);

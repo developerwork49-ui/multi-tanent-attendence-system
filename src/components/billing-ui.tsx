@@ -2,7 +2,7 @@ import type { SubscriptionStatus } from "@/generated/prisma/client";
 import { effectiveStatus, daysLeft } from "@/lib/billing";
 import { formatBytes } from "@/lib/format";
 import { Badge, Meter } from "@/components/ui";
-import type { StorageStatus } from "@/lib/storage";
+import type { StatusFields, UsagePart } from "@/lib/storage";
 
 /** Subscription status, treating overdue ones as expired. */
 export function SubscriptionBadge({ sub }: { sub: { status: SubscriptionStatus; endsAt: Date } }) {
@@ -17,7 +17,7 @@ export function SubscriptionBadge({ sub }: { sub: { status: SubscriptionStatus; 
 }
 
 /** Storage usage bar: green, amber from 80 %, red when full. */
-export function StorageMeter({ status, compact }: { status: StorageStatus; compact?: boolean }) {
+export function StorageMeter({ status, compact }: { status: StatusFields & { total: number } & Partial<UsagePart>; compact?: boolean }) {
   const pct = status.percent ?? 0;
   return (
     <div className="space-y-2">
@@ -31,7 +31,7 @@ export function StorageMeter({ status, compact }: { status: StorageStatus; compa
       <Meter percent={pct} tone={status.level === "full" ? "full" : status.level === "warning" ? "warning" : "ok"} label="Storage used" />
       {!compact && (
         <p className="text-xs text-zinc-500">
-          Students {formatBytes(status.students)} · Attendance {formatBytes(status.attendance)} · Photos {formatBytes(status.photos)}
+          Data {formatBytes(status.data ?? 0)} · Indexes {formatBytes(status.indexes ?? 0)} · Overhead {formatBytes(status.overhead ?? 0)}
           {status.quota.source === "custom" && " · custom quota"}
         </p>
       )}

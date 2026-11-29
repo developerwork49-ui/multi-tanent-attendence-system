@@ -7,7 +7,7 @@ import { insertAudit } from "@/lib/audit";
 import { getClientIp } from "@/lib/auth/session";
 import { Prisma } from "@/generated/prisma/client";
 import { invalid, readFields, toId, type FormState } from "@/lib/form";
-import { queueEmails, type OutgoingEmail } from "@/lib/email";
+import { queueEmails, siteUrl, type OutgoingEmail } from "@/lib/email";
 import { formatPrice } from "@/lib/plans";
 import { getPlatformSettings } from "@/lib/settings";
 import { activationSchema, approveSchema, paymentSchema, rejectSchema } from "@/lib/validation/requests";
@@ -84,7 +84,7 @@ export async function approveRequest(_prev: FormState, formData: FormData): Prom
   if (!parsed.success) return invalid(parsed.error, values);
   const input = parsed.data;
   const ip = await getClientIp();
-  const settings = await getPlatformSettings();
+  const [settings, base] = await Promise.all([getPlatformSettings(), siteUrl()]);
   const emails: OutgoingEmail[] = [];
 
   try {
@@ -125,7 +125,7 @@ export async function approveRequest(_prev: FormState, formData: FormData): Prom
       if (input.amount === 0 && r.type === "UPGRADE") {
         const locked = await lockRequest(tx, r.id);
         const done = await activateUpgrade(tx, locked, { actorId: user.id, ip, payment: null, submissionId: null, removeCustomQuota: false });
-        for (const to of await recipientsFor(tx, r)) emails.push(activatedEmail(r, to, done.plan, done.endsOn, null, settings.platformName));
+        for (const to of await recipientsFor(tx, r)) emails.push(activatedEmail(r, to, done.plan, done.endsOn, null, settings.platformName, base));
         return { ok: true, message: `Approved and activated: ${plan.name} (no payment needed).` };
       }
       if (r.type === "UPGRADE" && r.schoolId) {
@@ -225,7 +225,7 @@ export async function activateRequest(_prev: FormState, formData: FormData): Pro
   }
 
   const ip = await getClientIp();
-  const settings = await getPlatformSettings();
+  const [settings, base] = await Promise.all([getPlatformSettings(), siteUrl()]);
   const emails: OutgoingEmail[] = [];
 
   try {
@@ -263,11 +263,11 @@ export async function activateRequest(_prev: FormState, formData: FormData): Pro
       if (r.type === "NEW_SCHOOL") {
         if (!details) throw new WorkflowError("Enter the new school's details.");
         const done = await activateNewSchool(tx, r, { actorId: user.id, ip, details, payment, submissionId });
-        for (const to of await recipientsFor(tx, r)) emails.push(activatedEmail(r, to, done.plan, done.endsOn, details.adminEmail, settings.platformName));
+        for (const to of await recipientsFor(tx, r)) emails.push(activatedEmail(r, to, done.plan, done.endsOn, details.adminEmail, settings.platformName, base));
         return { ok: true, message: `${r.schoolName} is now active on ${done.plan.name}. The customer can set up their login from the status link.` };
       }
       const done = await activateUpgrade(tx, r, { actorId: user.id, ip, payment, submissionId, removeCustomQuota });
-      for (const to of await recipientsFor(tx, r)) emails.push(activatedEmail(r, to, done.plan, done.endsOn, null, settings.platformName));
+      for (const to of await recipientsFor(tx, r)) emails.push(activatedEmail(r, to, done.plan, done.endsOn, null, settings.platformName, base));
       return { ok: true, message: `${r.schoolName} is now on ${done.plan.name}. All existing data is unchanged.` };
     });
     return finish(result, emails);

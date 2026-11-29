@@ -2,10 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import writeXlsxFile from "write-excel-file/node";
 import { readSheet } from "read-excel-file/node";
-import { Client, Form, makeSchool, sys } from "./lib";
+import { Client, Form, makeSchool, sys, withCnic } from "./lib";
 import type { ImportReport } from "../../src/lib/import-types";
 
-const csv = (rows: string[][]) => new Blob([rows.map((r) => r.join(",")).join("\r\n")], { type: "text/csv" });
+const csv = (rows: string[][]) => new Blob([withCnic(rows).map((r) => r.join(",")).join("\r\n")], { type: "text/csv" });
 const file = (blob: Blob, name: string) => new File([blob], name, { type: blob.type });
 
 async function run(c: Client, f: File, intent: "preview" | "commit", extra: Record<string, string> = {}) {
@@ -27,7 +27,7 @@ test("bulk import (Phase 7)", async (t) => {
     assert.equal(x.status, 200);
     assert.match(x.headers.get("content-type") ?? "", /spreadsheetml/);
     const rows = await readSheet(Buffer.from(await x.arrayBuffer()));
-    assert.deepEqual(rows[0], ["GR No", "Full Name", "Class", "Section", "Roll No", "Guardian Name", "Guardian Phone"]);
+    assert.deepEqual(rows[0], ["GR No", "Full Name", "CNIC / B-Form", "Date of Birth", "Class", "Section", "Roll No", "Guardian Name", "Guardian Phone"]);
     const c = await a.get("/school/import/template?format=csv");
     assert.match(c.html, /GR No/);
     assert.equal((await new Client().get("/school/import/template")).status, 307, "signed-out users are redirected");

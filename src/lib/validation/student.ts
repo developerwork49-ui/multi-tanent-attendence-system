@@ -38,9 +38,25 @@ export const guardianPhone = z
   .refine((v) => v === "" || (/^\+?[\d\s\-()]+$/.test(v) && (v.match(/\d/g)?.length ?? 0) >= 7), "Enter a valid phone number.")
   .transform((v) => (v === "" ? null : v));
 
+/** CNIC / B-Form: 13 digits, typed with or without dashes; saved as 12345-1234567-1. */
+export const cnic = z
+  .string()
+  .trim()
+  .transform((v) => v.replace(/[\s-]/g, ""))
+  .refine((v) => v !== "", "Enter the CNIC / B-Form number.")
+  .refine((v) => /^\d{13}$/.test(v), "Enter the 13 digits, like 12345-1234567-1.")
+  .transform((v) => `${v.slice(0, 5)}-${v.slice(5, 12)}-${v.slice(12)}`);
+
+/** Same rule without zod (e.g. in the browser): normalized CNIC or null. */
+export function normalizeCnic(raw: string): string | null {
+  const r = cnic.safeParse(raw);
+  return r.success ? r.data : null;
+}
+
 export const studentSchema = z.object({
   studentCode,
   fullName: studentName,
+  cnic,
   classGroupId: z
     .string()
     .trim()

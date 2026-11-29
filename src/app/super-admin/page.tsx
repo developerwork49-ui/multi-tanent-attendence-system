@@ -9,7 +9,8 @@ import { Alert, Badge, ButtonLink, Card, CardHeader, EmptyState, MoreLink, PageH
 import type { Tx } from "@/lib/db";
 import { daysLeft, isCurrent } from "@/lib/billing";
 import { formatBytes } from "@/lib/format";
-import { WARN_AT } from "@/lib/storage";
+import { WARN_AT, databaseBreakdown } from "@/lib/storage";
+import { DatabaseBreakdownStats } from "@/components/database-breakdown";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -103,7 +104,8 @@ async function Dashboard() {
       tx.subscriptionRequest.count({ where: { status: { in: ["PENDING_REVIEW", "PAYMENT_SUBMITTED"] } } }),
       tx.contactMessage.count({ where: { isHandled: false } }),
     ]);
-    return { active: count("ACTIVE"), inactive: count("INACTIVE"), students, admins, recentSchools, activity, attention, newRequests, newMessages };
+    const database = await databaseBreakdown(tx);
+    return { active: count("ACTIVE"), inactive: count("INACTIVE"), students, admins, recentSchools, activity, attention, newRequests, newMessages, database };
   });
 
   const totalSchools = data.active + data.inactive;
@@ -151,6 +153,7 @@ async function Dashboard() {
           tone={urgent ? "bad" : data.attention.length ? "warning" : "good"}
         />
       </StatGrid>
+      <DatabaseBreakdownStats b={data.database} className="mt-6" />
 
       {data.attention.length > 0 && (
         <Card className="mt-6">
