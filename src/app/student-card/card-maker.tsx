@@ -1,15 +1,17 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { lookupCard, type CardLookupState } from "./actions";
-import { drawCard, H, SCALE, W } from "./draw-card";
+import { drawBack, drawFront, H, SCALE, W } from "./draw-card";
 
 /*
  * Self-service student ID card. The text and the attendance QR code come
  * from the school's records (read-only). The photo is chosen on this
  * device and drawn into the card here in the browser: it is NEVER uploaded
- * or saved anywhere. Printing gives exactly one card-sized page
- * (85.6 x 54 mm); "Save as PDF" makes a card-sized PDF.
+ * or saved anywhere. The card is portrait and double-sided. Printing gives
+ * either two card-sized pages (front, then back; 54 x 85.6 mm) or both
+ * sides on one A4 sheet at true size, to cut out.
  */
 
 const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
@@ -31,22 +33,29 @@ export function CardMaker() {
   const [picked, setPicked] = useState(0);
   const [photo, setPhoto] = useState<HTMLImageElement | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
-  const [png, setPng] = useState<string | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [front, setFront] = useState<string | null>(null);
+  const [back, setBack] = useState<string | null>(null);
+  const [printMode, setPrintMode] = useState<"card" | "sheet">("card");
+  const frontRef = useRef<HTMLCanvasElement>(null);
+  const backRef = useRef<HTMLCanvasElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const urlRef = useRef<string | null>(null);
   const cards = state?.cards ?? [];
   const card = cards[Math.min(picked, cards.length - 1)] ?? null;
 
-  // Draw the card whenever the data or the photo changes (after the page font has loaded).
+  // Draw both sides whenever the data or the photo changes (after the page font has loaded).
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !card) return;
+    const f = frontRef.current;
+    const b = backRef.current;
+    if (!f || !b || !card) return;
     let cancelled = false;
     document.fonts.ready.then(() => {
       if (cancelled) return;
-      drawCard(canvas, card, photo, getComputedStyle(document.body).fontFamily || "sans-serif");
-      setPng(canvas.toDataURL("image/png"));
+      const family = getComputedStyle(document.body).fontFamily || "sans-serif";
+      drawFront(f, card, photo, family);
+      drawBack(b, card, family);
+      setFront(f.toDataURL("image/png"));
+      setBack(b.toDataURL("image/png"));
     });
     return () => {
       cancelled = true;
@@ -78,6 +87,12 @@ export function CardMaker() {
     img.src = url;
   }
 
+  /** Prints both sides: as two card-sized pages, or together on one A4 sheet. */
+  function print(mode: "card" | "sheet") {
+    flushSync(() => setPrintMode(mode));
+    window.print();
+  }
+
   function removePhoto() {
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     urlRef.current = null;
@@ -87,7 +102,10 @@ export function CardMaker() {
 
   return (
     <>
-      <style>{"@page { size: 85.6mm 54mm; margin: 0; } @media print { html, body { margin: 0 !important; padding: 0 !important; background: #fff; } }"}</style>
+      <style>
+        {`${printMode === "card" ? "@page { size: 54mm 85.6mm; margin: 0; }" : "@page { size: A4 portrait; margin: 15mm; }"}
+        @media print { html, body, main { margin: 0 !important; padding: 0 !important; background: #fff !important; min-height: 0 !important; } }`}
+      </style>
       <div className="mx-auto w-full max-w-3xl px-4 py-10 print:hidden sm:py-14">
         <h1 className="text-2xl font-semibold tracking-tight text-zinc-950">Make your student ID card</h1>
         <p className="mt-1 text-sm text-zinc-600">Enter your CNIC / B-Form number and date of birth. Your details come from your school&apos;s records.</p>
@@ -150,8 +168,11 @@ export function CardMaker() {
                 {(
                   [
                     ["Name", card.fullName],
+                    ["Father name", card.guardianName ?? "—"],
+                    ["CNIC / B-Form", card.cnic],
                     ["Class", card.className ?? "—"],
                     ["Roll No.", card.rollNo ?? "—"],
+                    ["Phone No.", card.guardianPhone ?? "—"],
                     ["School", card.schoolName],
                   ] as const
                 ).map(([k, v]) => (
@@ -185,30 +206,71 @@ export function CardMaker() {
             </div>
 
             <div className="rounded-lg border border-zinc-200 bg-white p-5">
-              <canvas ref={canvasRef} width={W * SCALE} height={H * SCALE} className="mx-auto block h-auto w-full max-w-[640px]" aria-label="Your student ID card" />
-              <div className="mt-5 flex flex-wrap justify-center gap-2">
-                <button type="button" onClick={() => window.print()} disabled={!png} className={`${buttonClass} bg-zinc-900 text-white hover:bg-zinc-800`}>
+              <div className="grid gap-6 sm:grid-cols-2">
+                {(
+                  [
+                    ["Front", frontRef],
+                    ["Back", backRef],
+                  ] as const
+                ).map(([side, ref]) => (
+                  <figure key={side} className="text-center">
+                    <canvas ref={ref} width={W * SCALE} height={H * SCALE} className="mx-auto block h-auto w-full max-w-[300px] rounded-[14px] shadow-sm" aria-label={`Student ID card, ${side.toLowerCase()}`} />
+                    <figcaption className="mt-2 text-xs font-medium uppercase tracking-wide text-zinc-500">{side}</figcaption>
+                  </figure>
+                ))}
+              </div>
+              <div className="mt-6 flex flex-wrap justify-center gap-2">
+                <button type="button" onClick={() => print("card")} disabled={!front || !back} className={`${buttonClass} bg-zinc-900 text-white hover:bg-zinc-800`}>
                   Print card
                 </button>
-                {png && (
-                  <a href={png} download="student-card.png" className={`${buttonClass} bg-white text-zinc-800 ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50`}>
-                    Download image
+                <button type="button" onClick={() => print("sheet")} disabled={!front || !back} className={`${buttonClass} bg-white text-zinc-800 ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50`}>
+                  Print on A4 sheet
+                </button>
+                {front && (
+                  <a href={front} download="student-card-front.png" className={`${buttonClass} bg-white text-zinc-800 ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50`}>
+                    Download front
+                  </a>
+                )}
+                {back && (
+                  <a href={back} download="student-card-back.png" className={`${buttonClass} bg-white text-zinc-800 ring-1 ring-inset ring-zinc-300 hover:bg-zinc-50`}>
+                    Download back
                   </a>
                 )}
               </div>
-              <p className="mt-3 text-center text-xs text-zinc-500">
-                Prints at real ID-card size (85.6 × 54 mm). To get a PDF, choose &quot;Save as PDF&quot; as the printer. On a normal printer, keep the scale at 100%.
+              <p className="mx-auto mt-3 max-w-lg text-center text-xs text-zinc-500">
+                <strong className="font-medium text-zinc-700">Print card</strong>: two pages at real ID-card size (54 × 85.6 mm), front then back, for a card
+                printer or double-sided printing; choose &quot;Save as PDF&quot; to get a PDF. <strong className="font-medium text-zinc-700">Print on A4 sheet</strong>: both
+                sides on one page at true size, to cut out and stick back to back. Keep the scale at 100%.
               </p>
             </div>
           </div>
         )}
       </div>
 
-      {/* What the printer gets: only the card, at real card size. */}
-      {png && (
+      {/* What the printer gets: only the card sides, at real card size. */}
+      {front && back && (
         <div className="hidden print:block">
-          {/* eslint-disable-next-line @next/next/no-img-element -- a local, generated image */}
-          <img src={png} alt="Student ID card" style={{ display: "block", width: "85.6mm", height: "54mm" }} />
+          {printMode === "card" ? (
+            [front, back].map((src, i) => (
+              <div key={i} style={{ width: "54mm", height: "85.6mm", overflow: "hidden", breakAfter: i === 0 ? "page" : "auto" }}>
+                {/* eslint-disable-next-line @next/next/no-img-element -- a local, generated image */}
+                <img src={src} alt={i === 0 ? "Student ID card, front" : "Student ID card, back"} style={{ display: "block", width: "100%", height: "100%" }} />
+              </div>
+            ))
+          ) : (
+            <div>
+              <div style={{ display: "flex", gap: "10mm" }}>
+                {[front, back].map((src, i) => (
+                  <figure key={i} style={{ margin: 0 }}>
+                    {/* eslint-disable-next-line @next/next/no-img-element -- a local, generated image */}
+                    <img src={src} alt={i === 0 ? "Front" : "Back"} style={{ display: "block", width: "54mm", height: "85.6mm", outline: "0.25mm dashed #9ca3af", outlineOffset: "1mm" }} />
+                    <figcaption style={{ marginTop: "3mm", font: "9pt sans-serif", color: "#6b7280" }}>{i === 0 ? "Front" : "Back"}</figcaption>
+                  </figure>
+                ))}
+              </div>
+              <p style={{ marginTop: "6mm", font: "9pt sans-serif", color: "#6b7280" }}>Cut along the dashed lines and stick the two sides back to back.</p>
+            </div>
+          )}
         </div>
       )}
     </>

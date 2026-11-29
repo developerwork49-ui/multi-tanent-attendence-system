@@ -11,10 +11,11 @@ import { qrPayload } from "@/lib/students";
  * Public student card lookup (/student-card). A student proves who they
  * are with their CNIC / B-Form number AND date of birth; the database then
  * shows only that one active student (see the student_card scope). Only
- * what is printed on the card is returned: name, class, roll no., school
- * and the attendance QR code (the same code as on the school's printed
- * card) - never ids or contact details. Nothing is saved except a hashed
- * attempt log for rate limiting.
+ * what is printed on the card (front and back) is returned: name, class,
+ * roll no., school, father / guardian name, CNIC, guardian phone and the
+ * attendance QR code (the same code as on the school's printed card) -
+ * never database ids. Nothing is saved except a hashed attempt log for
+ * rate limiting.
  */
 
 export type CardData = {
@@ -24,6 +25,10 @@ export type CardData = {
   schoolName: string;
   /** Text of the attendance QR code ("ATT1:<token>"). */
   qr: string;
+  /** Back of the card. */
+  guardianName: string | null;
+  guardianPhone: string | null;
+  cnic: string;
 };
 export type CardLookupState = { error?: string; cards?: CardData[] } | undefined;
 
@@ -58,7 +63,15 @@ export async function lookupCard(_prev: CardLookupState, formData: FormData): Pr
       where: { cnic, dateOfBirth: dateOnlyToDb(dob), status: "ACTIVE", school: { status: "ACTIVE" } },
       orderBy: { createdAt: "desc" },
       take: 3,
-      select: { fullName: true, rollNo: true, qrToken: true, classGroup: { select: { name: true } }, school: { select: { name: true } } },
+      select: {
+        fullName: true,
+        rollNo: true,
+        qrToken: true,
+        guardianName: true,
+        guardianPhone: true,
+        classGroup: { select: { name: true } },
+        school: { select: { name: true } },
+      },
     }),
   );
 
@@ -70,6 +83,15 @@ export async function lookupCard(_prev: CardLookupState, formData: FormData): Pr
 
   if (!rows.length) return { error: NOT_FOUND };
   return {
-    cards: rows.map((r) => ({ fullName: r.fullName, className: r.classGroup?.name ?? null, rollNo: r.rollNo, schoolName: r.school.name, qr: qrPayload(r.qrToken) })),
+    cards: rows.map((r) => ({
+      fullName: r.fullName,
+      className: r.classGroup?.name ?? null,
+      rollNo: r.rollNo,
+      schoolName: r.school.name,
+      qr: qrPayload(r.qrToken),
+      guardianName: r.guardianName,
+      guardianPhone: r.guardianPhone,
+      cnic,
+    })),
   };
 }

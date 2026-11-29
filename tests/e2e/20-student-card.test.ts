@@ -4,7 +4,10 @@ import { randomBytes } from "node:crypto";
 import { Client, Form, makeSchool, sys, testCnic, uid } from "./lib";
 import { newQrToken } from "../../src/lib/students";
 
-type CardState = { error?: string; cards?: { fullName: string; className: string | null; rollNo: string | null; schoolName: string; qr: string }[] };
+type CardState = {
+  error?: string;
+  cards?: { fullName: string; className: string | null; rollNo: string | null; schoolName: string; qr: string; guardianName: string | null; guardianPhone: string | null; cnic: string }[];
+};
 
 test("Public student card (/student-card)", async (t) => {
   const school = await makeSchool({});
@@ -12,7 +15,18 @@ test("Public student card (/student-card)", async (t) => {
   const cnic = testCnic();
   const student = await sys((tx) =>
     tx.student.create({
-      data: { schoolId: school.id, studentCode: `SC-${uid()}`, fullName: "Card Kid", cnic, dateOfBirth: new Date("2013-02-14"), classGroupId: cls.id, rollNo: "9", qrToken: newQrToken() },
+      data: {
+        schoolId: school.id,
+        studentCode: `SC-${uid()}`,
+        fullName: "Card Kid",
+        cnic,
+        dateOfBirth: new Date("2013-02-14"),
+        classGroupId: cls.id,
+        rollNo: "9",
+        guardianName: "Card Father",
+        guardianPhone: "0300 7654321",
+        qrToken: newQrToken(),
+      },
     }),
   );
   // A fresh "network" per test run so the per-IP limit never interferes.
@@ -35,7 +49,9 @@ test("Public student card (/student-card)", async (t) => {
   await t.test("CNIC + date of birth unlock only what is printed on the card", async () => {
     const c = visitor();
     const ok = await lookup(c, { cnic: cnic.replace(/-/g, ""), dob: "2013-02-14" });
-    assert.deepEqual(ok.result?.cards, [{ fullName: "Card Kid", className: "Grade 6 - A", rollNo: "9", schoolName: school.name, qr: `ATT1:${student.qrToken}` }]);
+    assert.deepEqual(ok.result?.cards, [
+      { fullName: "Card Kid", className: "Grade 6 - A", rollNo: "9", schoolName: school.name, qr: `ATT1:${student.qrToken}`, guardianName: "Card Father", guardianPhone: "0300 7654321", cnic },
+    ]);
     const wrong = await lookup(c, { cnic, dob: "2013-02-15" });
     assert.match(wrong.result?.error ?? "", /No student found/);
     const bad = await lookup(c, { cnic: "123", dob: "2013-02-14" });

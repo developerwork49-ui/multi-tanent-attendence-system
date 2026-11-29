@@ -1,33 +1,50 @@
 import QRCode from "qrcode";
 
 /*
- * Draws the student ID card on a canvas, in the browser. Pure drawing:
- * no network, so the photo never leaves the device.
+ * Draws the double-sided student ID card (portrait) on canvases, in the
+ * browser. Pure drawing: no network, so the photo never leaves the device.
+ *
+ * Size: ID-1 card upright, 54 x 85.6 mm. Drawn in 638 x 1012 units
+ * (300 dpi) at 2x = 600 dpi, so text and the QR code print sharply.
  */
 
-/** What is printed on the card. */
-export type CardFace = { fullName: string; className: string | null; rollNo: string | null; schoolName: string; qr: string };
+/** What is printed on the card (front and back). */
+export type CardFace = {
+  fullName: string;
+  className: string | null;
+  rollNo: string | null;
+  schoolName: string;
+  qr: string;
+  guardianName: string | null;
+  guardianPhone: string | null;
+  cnic: string;
+};
 
-/** ID-1 / CR80 card (85.6 x 54 mm). Drawn in 1012 x 638 units (300 dpi) at 2x = 600 dpi for sharp printing. */
-export const W = 1012;
-export const H = 638;
+export const W = 638;
+export const H = 1012;
 export const SCALE = 2;
+
 const NAVY = "#1e3a8a";
+const BLUE = "#2563eb";
 const INK = "#0f172a";
+const BODY = "#334155";
 const MUTED = "#64748b";
 const LINE = "#cbd5e1";
 
-/** Largest font size (down to `min`) at which the text fits; returns the text, shortened with … if needed. */
-function fit(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, start: number, min: number, weight: number, family: string): string {
-  let size = start;
-  for (; size > min; size -= 2) {
-    ctx.font = `${weight} ${size}px ${family}`;
-    if (ctx.measureText(text).width <= maxWidth) return text;
-  }
-  ctx.font = `${weight} ${min}px ${family}`;
-  let t = text;
-  while (t.length > 1 && ctx.measureText(`${t}…`).width > maxWidth) t = t.slice(0, -1);
-  return t === text ? t : `${t.trimEnd()}…`;
+export const BACK_NOTE = "Please colour print of this ID Card. Attestation is mandatory. Bring CNIC and last qualification certificate.";
+
+/* ---------------------------------------------------------------- helpers */
+
+function setup(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  canvas.width = W * SCALE;
+  canvas.height = H * SCALE;
+  ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "left";
+  return ctx;
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -40,11 +57,71 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
-/** Small spaced capitals, e.g. field labels. */
-function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, family: string, size = 15, color = MUTED) {
-  ctx.font = `600 ${size}px ${family}`;
-  ctx.fillStyle = color;
-  ctx.letterSpacing = "1.5px";
+/** White card with rounded corners; everything after this is clipped to it. */
+function cardBody(ctx: CanvasRenderingContext2D) {
+  roundRect(ctx, 1, 1, W - 2, H - 2, 28);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+}
+
+function cardBorder(ctx: CanvasRenderingContext2D) {
+  ctx.restore();
+  roundRect(ctx, 1, 1, W - 2, H - 2, 28);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = LINE;
+  ctx.stroke();
+}
+
+/** Largest font size (down to `min`) at which the text fits; shortens with … if it never does. */
+function fit(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, start: number, min: number, weight: number, family: string): string {
+  for (let size = start; size > min; size -= 2) {
+    ctx.font = `${weight} ${size}px ${family}`;
+    if (ctx.measureText(text).width <= maxWidth) return text;
+  }
+  ctx.font = `${weight} ${min}px ${family}`;
+  let t = text;
+  while (t.length > 1 && ctx.measureText(`${t}…`).width > maxWidth) t = t.slice(0, -1);
+  return t === text ? t : `${t.trimEnd()}…`;
+}
+
+/** Splits text into at most `maxLines` lines of `maxWidth` (current font); the last line is shortened with … if needed. */
+function wrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let line = "";
+  for (const w of words) {
+    const next = line ? `${line} ${w}` : w;
+    if (ctx.measureText(next).width <= maxWidth || !line) line = next;
+    else {
+      lines.push(line);
+      line = w;
+    }
+  }
+  if (line) lines.push(line);
+  if (lines.length <= maxLines) return lines;
+  const kept = lines.slice(0, maxLines);
+  let last = `${kept[maxLines - 1]} ${lines.slice(maxLines).join(" ")}`;
+  while (last.length > 1 && ctx.measureText(`${last}…`).width > maxWidth) last = last.slice(0, -1);
+  kept[maxLines - 1] = `${last.trimEnd()}…`;
+  return kept;
+}
+
+/** A title that may take two lines: tries large sizes first, wrapping when needed. */
+function title(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, sizes: number[], weight: number, family: string): { lines: string[]; size: number } {
+  for (const size of sizes) {
+    ctx.font = `${weight} ${size}px ${family}`;
+    const lines = wrap(ctx, text, maxWidth, 2);
+    if (lines.length === 1 || (lines.length === 2 && !lines[1].endsWith("…"))) return { lines, size };
+  }
+  const size = sizes[sizes.length - 1];
+  ctx.font = `${weight} ${size}px ${family}`;
+  return { lines: wrap(ctx, text, maxWidth, 2), size };
+}
+
+function spaced(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, px: number) {
+  ctx.letterSpacing = `${px}px`;
   ctx.fillText(text, x, y);
   ctx.letterSpacing = "0px";
 }
@@ -67,40 +144,72 @@ function drawQr(ctx: CanvasRenderingContext2D, text: string, x: number, y: numbe
   ctx.restore();
 }
 
-export function drawCard(canvas: HTMLCanvasElement, card: CardFace, photo: HTMLImageElement | null, family: string) {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  canvas.width = W * SCALE;
-  canvas.height = H * SCALE;
-  ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
-  ctx.clearRect(0, 0, W, H);
-  ctx.textBaseline = "alphabetic";
+/* ---------------------------------------------------------------- front */
 
-  // White card, clipped to rounded corners.
-  roundRect(ctx, 1, 1, W - 2, H - 2, 26);
-  ctx.fillStyle = "#ffffff";
+/** Curved header: a blue accent edge under a navy band. */
+function topCurve(ctx: CanvasRenderingContext2D) {
+  ctx.fillStyle = BLUE;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(W, 0);
+  ctx.lineTo(W, 200);
+  ctx.bezierCurveTo(W * 0.68, 262, W * 0.32, 176, 0, 244);
+  ctx.closePath();
   ctx.fill();
-  ctx.save();
-  ctx.clip();
-
-  // Header: thin navy band, light panel with the school name.
   ctx.fillStyle = NAVY;
-  ctx.fillRect(0, 0, W, 12);
-  ctx.fillStyle = "#f8fafc";
-  ctx.fillRect(0, 12, W, 116);
-  ctx.fillStyle = "#e2e8f0";
-  ctx.fillRect(0, 128, W, 2);
-  ctx.fillStyle = NAVY;
-  ctx.fillText(fit(ctx, card.schoolName, W - 80, 40, 24, 700, family), 40, 72);
-  label(ctx, "STUDENT IDENTITY CARD", 40, 106, family, 17, "#475569");
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(W, 0);
+  ctx.lineTo(W, 186);
+  ctx.bezierCurveTo(W * 0.68, 248, W * 0.32, 162, 0, 230);
+  ctx.closePath();
+  ctx.fill();
+}
 
-  // Photo (cover-cropped into the frame).
-  const px = 40;
-  const py = 156;
-  const pw = 232;
-  const ph = 292;
+/** Matching curved band at the bottom. */
+function bottomCurve(ctx: CanvasRenderingContext2D) {
+  ctx.fillStyle = BLUE;
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+  ctx.lineTo(W, H);
+  ctx.lineTo(W, H - 120);
+  ctx.bezierCurveTo(W * 0.68, H - 66, W * 0.32, H - 150, 0, H - 92);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = NAVY;
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+  ctx.lineTo(W, H);
+  ctx.lineTo(W, H - 106);
+  ctx.bezierCurveTo(W * 0.68, H - 52, W * 0.32, H - 136, 0, H - 78);
+  ctx.closePath();
+  ctx.fill();
+}
+
+export function drawFront(canvas: HTMLCanvasElement, card: CardFace, photo: HTMLImageElement | null, family: string) {
+  const ctx = setup(canvas);
+  if (!ctx) return;
+  cardBody(ctx);
+  topCurve(ctx);
+
+  // School name (one or two lines) and the card title, on the navy band.
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffffff";
+  const school = title(ctx, card.schoolName, W - 80, [36, 32, 28, 24], 700, family);
+  const lineH = school.size * 1.18;
+  const top = school.lines.length === 1 ? 82 : 66;
+  school.lines.forEach((l, i) => ctx.fillText(l, W / 2, top + i * lineH));
+  ctx.font = `600 18px ${family}`;
+  ctx.fillStyle = "#bfdbfe";
+  spaced(ctx, "STUDENT IDENTITY CARD", W / 2, top + (school.lines.length - 1) * lineH + 44, 3);
+
+  // Large photo, centred (cover-cropped into a rounded frame).
+  const pw = 300;
+  const ph = 360;
+  const px = (W - pw) / 2;
+  const py = 262;
   ctx.save();
-  roundRect(ctx, px, py, pw, ph, 10);
+  roundRect(ctx, px, py, pw, ph, 22);
   ctx.clip();
   if (photo) {
     const scale = Math.max(pw / photo.naturalWidth, ph / photo.naturalHeight);
@@ -110,74 +219,129 @@ export function drawCard(canvas: HTMLCanvasElement, card: CardFace, photo: HTMLI
   } else {
     ctx.fillStyle = "#f1f5f9";
     ctx.fillRect(px, py, pw, ph);
-    ctx.textAlign = "center";
-    label(ctx, "PHOTO", px + pw / 2, py + ph / 2 + 6, family, 16, "#94a3b8");
-    ctx.textAlign = "left";
+    ctx.font = `600 18px ${family}`;
+    ctx.fillStyle = "#94a3b8";
+    spaced(ctx, "PHOTO", W / 2, py + ph / 2 + 6, 3);
   }
   ctx.restore();
-  roundRect(ctx, px, py, pw, ph, 10);
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = LINE;
+  roundRect(ctx, px - 6, py - 6, pw + 12, ph + 12, 26);
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = NAVY;
   ctx.stroke();
 
-  // Details (read-only, from the school's records).
-  const dx = 302;
-  const qrX = 782;
-  const qrY = 160;
-  const qrSize = 190;
-  const dw = qrX - 24 - dx;
-  const value = (text: string, x: number, y: number, width: number, size: number, weight = 700) => {
-    ctx.fillStyle = INK;
-    ctx.fillText(fit(ctx, text, width, size, 18, weight, family), x, y);
-  };
-  label(ctx, "NAME", dx, 182, family);
-  value(card.fullName, dx, 222, dw, 34);
-  label(ctx, "CLASS", dx, 274, family);
-  value(card.className ?? "—", dx, 310, 220, 28);
-  label(ctx, "ROLL NO.", dx + 240, 274, family);
-  value(card.rollNo ?? "—", dx + 240, 310, dw - 240, 28);
-  label(ctx, "SCHOOL", dx, 362, family);
-  value(card.schoolName, dx, 396, dw, 24, 600);
-
-  // Attendance QR code.
-  drawQr(ctx, card.qr, qrX, qrY, qrSize);
-  ctx.strokeStyle = "#e2e8f0";
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(qrX, qrY, qrSize, qrSize);
-  ctx.textAlign = "center";
-  ctx.font = `500 15px ${family}`;
-  ctx.fillStyle = MUTED;
-  ctx.fillText("Scan for attendance", qrX + qrSize / 2, qrY + qrSize + 26);
-  ctx.textAlign = "left";
-
-  // Footer: issue date and validity, signature line.
-  ctx.fillStyle = "#e2e8f0";
-  ctx.fillRect(40, 474, W - 80, 2);
-  const issued = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date());
-  ctx.font = `600 17px ${family}`;
-  ctx.fillStyle = "#334155";
-  ctx.fillText(`Issued: ${issued}`, 40, 518);
-  ctx.font = `500 16px ${family}`;
-  ctx.fillStyle = MUTED;
-  ctx.fillText("Valid for the current academic year.", 40, 546);
-  ctx.fillText("If found, please return to the school office.", 40, 572);
+  // Name, class, roll no.
   ctx.fillStyle = INK;
-  ctx.fillRect(650, 546, 322, 1.5);
-  ctx.textAlign = "center";
-  ctx.font = `500 15px ${family}`;
-  ctx.fillStyle = MUTED;
-  ctx.fillText("Principal's signature", 811, 572);
+  const name = title(ctx, card.fullName, W - 80, [40, 36, 32, 28], 800, family);
+  const nameTop = 700;
+  name.lines.forEach((l, i) => ctx.fillText(l, W / 2, nameTop + i * name.size * 1.15));
+  const below = nameTop + (name.lines.length - 1) * name.size * 1.15;
+  /** "Label  value", centred as one line; the value shrinks to fit. */
+  const detail = (labelText: string, value: string, y: number) => {
+    ctx.font = `600 24px ${family}`;
+    const labelFont = ctx.font;
+    const lw = ctx.measureText(`${labelText}  `).width;
+    const v = fit(ctx, value, W - 120 - lw, 26, 18, 700, family);
+    const valueFont = ctx.font;
+    const vw = ctx.measureText(v).width;
+    const start = W / 2 - (lw + vw) / 2;
+    ctx.textAlign = "left";
+    ctx.font = labelFont;
+    ctx.fillStyle = MUTED;
+    ctx.fillText(`${labelText}  `, start, y);
+    ctx.font = valueFont;
+    ctx.fillStyle = BODY;
+    ctx.fillText(v, start + lw, y);
+    ctx.textAlign = "center";
+  };
+  detail("Class:", card.className ?? "—", below + 58);
+  detail("Roll No:", card.rollNo ?? "—", below + 100);
+
+  bottomCurve(ctx);
   ctx.textAlign = "left";
-
-  // Bottom navy band.
-  ctx.fillStyle = NAVY;
-  ctx.fillRect(0, H - 12, W, 12);
-  ctx.restore();
-
-  // Outer border.
-  roundRect(ctx, 1, 1, W - 2, H - 2, 26);
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = LINE;
-  ctx.stroke();
+  cardBorder(ctx);
 }
 
+/* ---------------------------------------------------------------- back */
+
+export function drawBack(canvas: HTMLCanvasElement, card: CardFace, family: string) {
+  const ctx = setup(canvas);
+  if (!ctx) return;
+  cardBody(ctx);
+
+  // Simple header: the school name on a navy band.
+  ctx.fillStyle = NAVY;
+  ctx.fillRect(0, 0, W, 112);
+  ctx.fillStyle = BLUE;
+  ctx.fillRect(0, 112, W, 8);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffffff";
+  const school = title(ctx, card.schoolName, W - 80, [30, 26, 22], 700, family);
+  const lh = school.size * 1.15;
+  const sy = school.lines.length === 1 ? 70 : 52;
+  school.lines.forEach((l, i) => ctx.fillText(l, W / 2, sy + i * lh));
+  ctx.textAlign = "left";
+
+  // Details list.
+  const rows: [string, string][] = [
+    ["Name", card.fullName],
+    ["Father Name", card.guardianName ?? "—"],
+    ["CNIC", card.cnic],
+    ["Course/Class", card.className ?? "—"],
+    ["Phone No.", card.guardianPhone ?? "—"],
+  ];
+  const lx = 44;
+  const vx = 232;
+  let y = 182;
+  for (const [k, v] of rows) {
+    ctx.font = `700 22px ${family}`;
+    ctx.fillStyle = INK;
+    ctx.fillText(`${k}:`, lx, y);
+    ctx.fillStyle = BODY;
+    ctx.fillText(fit(ctx, v, W - 44 - vx, 23, 16, 500, family), vx, y);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillRect(lx, y + 16, W - 88, 1.5);
+    y += 56;
+  }
+
+  // QR code (middle, right) with a short explanation on the left.
+  const qs = 230;
+  const qx = W - 44 - qs;
+  const qy = 470;
+  drawQr(ctx, card.qr, qx, qy, qs);
+  ctx.strokeStyle = LINE;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(qx, qy, qs, qs);
+  ctx.font = `700 20px ${family}`;
+  ctx.fillStyle = INK;
+  ctx.fillText("Attendance", lx, qy + 40);
+  ctx.font = `500 18px ${family}`;
+  ctx.fillStyle = MUTED;
+  wrap(ctx, "Show this QR code at the school counter to mark your attendance.", qx - lx - 24, 4).forEach((l, i) => ctx.fillText(l, lx, qy + 74 + i * 26));
+  const issued = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date());
+  ctx.font = `600 17px ${family}`;
+  ctx.fillStyle = BODY;
+  ctx.fillText(`Issued: ${issued}`, lx, qy + qs - 6);
+
+  // Principal's signature.
+  const sigY = 800;
+  ctx.fillStyle = INK;
+  ctx.fillRect(W - 44 - 280, sigY, 280, 1.5);
+  ctx.textAlign = "center";
+  ctx.font = `600 18px ${family}`;
+  ctx.fillStyle = BODY;
+  ctx.fillText("Principal's Signature", W - 44 - 140, sigY + 30);
+  ctx.textAlign = "left";
+
+  // Instructions.
+  ctx.font = `500 16px ${family}`;
+  const note = wrap(ctx, `Note: ${BACK_NOTE}`, W - 88, 3);
+  ctx.fillStyle = "#475569";
+  note.forEach((l, i) => ctx.fillText(l, lx, 878 + i * 23));
+
+  // Bottom band.
+  ctx.fillStyle = BLUE;
+  ctx.fillRect(0, H - 52, W, 8);
+  ctx.fillStyle = NAVY;
+  ctx.fillRect(0, H - 44, W, 44);
+  cardBorder(ctx);
+}
