@@ -295,7 +295,7 @@ export async function cleanup() {
       await tx.$executeRawUnsafe(`DELETE FROM payment_submissions WHERE request_id IN ${requests} OR school_id IN ${schools}`);
       await tx.$executeRawUnsafe(`DELETE FROM subscription_requests WHERE id IN ${requests}`);
       await tx.$executeRawUnsafe(`DELETE FROM contact_messages WHERE id IN ${messages}`);
-      for (const t of ["scan_events", "counter_devices", "notification_reads", "attendance", "student_photos", "students", "teachers", "school_settings", "class_groups", "payments", "subscriptions"]) {
+      for (const t of ["attendance_days", "scan_events", "counter_devices", "notification_reads", "attendance", "student_photos", "students", "teachers", "school_settings", "class_groups", "payments", "subscriptions"]) {
         const exists = await tx.$queryRawUnsafe<{ e: boolean }[]>(`SELECT to_regclass('${t}') IS NOT NULL AS e`);
         if (exists[0].e) await tx.$executeRawUnsafe(`DELETE FROM ${t} WHERE school_id IN ${schools}`);
       }

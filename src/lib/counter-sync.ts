@@ -6,6 +6,10 @@ import { markArrival } from "@/lib/attendance-marking";
 import { dateOnlyToDb, dbToDateOnly, timeInZone, todayInZone } from "@/lib/dates";
 import { tokenFromScan } from "@/lib/students";
 import type { ScanResult } from "@/lib/scan-types";
+import { autoFinalize } from "@/lib/finalize";
+
+/** Last automatic-closing check per school (per server instance): at most once a minute. */
+const lastFinalizeCheck = new Map<number, number>();
 
 /*
  * Offline-capable counter sync.
@@ -91,6 +95,11 @@ export async function syncCounter(user: CounterContext, body: SyncBody) {
       data: { pendingCount: left, ...(left === 0 ? { lastSyncedAt: receivedAt } : {}) },
     }),
   );
+  // This computer just delivered everything: a closed day may now be safe to finalize.
+  if (left === 0 && Date.now() - (lastFinalizeCheck.get(user.school.id) ?? 0) > 60_000) {
+    lastFinalizeCheck.set(user.school.id, Date.now());
+    await counterDb(user, (tx) => autoFinalize(tx, user.school.id, tz)).catch((e) => console.error("autoFinalize failed", e));
+  }
   return { results, serverTime: receivedAt.toISOString(), today: todayInZone(tz, receivedAt), clockOffsetMs: offset };
 }
 

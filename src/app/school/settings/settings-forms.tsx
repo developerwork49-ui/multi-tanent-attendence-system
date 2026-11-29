@@ -71,8 +71,8 @@ export function ScheduleForm({ initial }: { initial: { start: string; end: strin
           {err("days") && <p className="mt-1.5 text-xs text-red-600">{err("days")}</p>}
         </fieldset>
         <p className="text-xs text-zinc-500">
-          Leave both times empty to allow scanning all day. After the grace period ends, scanning closes for the day and students not marked present can be
-          marked absent. Absent marks are only finalized once every counter device has uploaded its scans.
+          Leave both times empty to allow scanning all day. After the grace period ends, scanning closes for the day. Students without a mark are then
+          marked absent automatically, as soon as every counter computer has sent its scans (you can also close the day yourself in the register).
         </p>
         <Button type="submit" disabled={pending}>
           {pending ? "Saving…" : "Save schedule"}

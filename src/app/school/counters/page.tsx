@@ -5,7 +5,7 @@ import { schoolDb } from "@/lib/db";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { ActionButton } from "@/components/action-button";
 import { Badge, Card, CardHeader, EmptyState, PageHeader, formatDateTime, td, th, theadRow } from "@/components/ui";
-import { setCounterActive } from "./actions";
+import { setCounterActive, setDeviceActive } from "./actions";
 import { AddCounterForm, ResetCounterPassword } from "./counter-forms";
 
 export const metadata: Metadata = { title: "Counter logins" };
@@ -76,7 +76,10 @@ async function Content() {
         )}
       </Card>
       <Card>
-        <CardHeader title={`Counter computers (${devices.length})`} />
+        <CardHeader
+          title={`Counter computers (${devices.length})`}
+          description="Absent marks are filled in after the attendance window closes and every computer in use has sent its scans. Retire a computer that is no longer used so it doesn't hold this up."
+        />
         {devices.length === 0 ? (
           <EmptyState>No counter computer has connected yet. A computer appears here after signing in with a counter login.</EmptyState>
         ) : (
@@ -89,6 +92,7 @@ async function Content() {
                   <th scope="col" className={th}>Last contact</th>
                   <th scope="col" className={th}>Scans not sent yet</th>
                   <th scope="col" className={th}>Status</th>
+                  <th scope="col" className={th}>Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
@@ -102,6 +106,15 @@ async function Content() {
                     <td className={`${td} whitespace-nowrap text-zinc-600`}>{formatDateTime(d.lastSeenAt, tz)}</td>
                     <td className={`${td} tabular-nums`}>{d.pendingCount > 0 ? <Badge tone="amber">{d.pendingCount} waiting</Badge> : <span className="text-zinc-500">All sent</span>}</td>
                     <td className={td}>{d.isActive ? <Badge tone="green" dot>In use</Badge> : <Badge dot>Retired</Badge>}</td>
+                    <td className={td}>
+                      <ActionButton
+                        action={setDeviceActive}
+                        fields={{ deviceId: d.id, active: String(!d.isActive) }}
+                        label={d.isActive ? "Retire" : "Use again"}
+                        link
+                        confirm={d.isActive ? (d.pendingCount > 0 ? `Retire? It still has ${d.pendingCount} scan(s) to send.` : "Retire this computer?") : undefined}
+                      />
+                    </td>
                   </tr>
                 ))}
               </tbody>

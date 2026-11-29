@@ -71,6 +71,16 @@ export async function publicDb<T>(fn: (tx: Tx) => Promise<T>, options?: Options 
   return withPublicScope(prisma, fn, options);
 }
 
+/**
+ * Background jobs (no user): ONE school's rows only, under the same
+ * Row-Level Security as its School Admin. The school id must come from
+ * the job itself (e.g. a list of schools), never from a request.
+ */
+export async function jobSchoolDb<T>(schoolId: number, fn: (tx: Tx) => Promise<T>, options?: Options) {
+  await io();
+  return withSchoolScope(prisma, schoolId, fn, options);
+}
+
 /** Internal plumbing only (login, sessions, audit, outgoing email). Not for user-requested data. */
 export async function systemDb<T>(fn: (tx: Tx) => Promise<T>, options?: Options) {
   await io();

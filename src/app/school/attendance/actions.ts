@@ -6,6 +6,7 @@ import { schoolDb } from "@/lib/db";
 import { insertAudit } from "@/lib/audit";
 import { dateOnlyToDb, isDateOnly, todayInZone } from "@/lib/dates";
 import { toId, type FormState } from "@/lib/form";
+import { finalizeDay, reopenDay } from "@/lib/finalize";
 
 export type SetResult = { ok: true } | { ok: false; error: string };
 
@@ -48,7 +49,12 @@ export async function setAttendance(studentId: number, date: string, status: "PR
   });
 }
 
-/** Marks every active student WITHOUT a record that day as absent (optionally one class only). */
+/**
+ * Marks every active student WITHOUT a record that day as absent
+ * (optionally one class only). These are "not scanned" absents (AUTO):
+ * a scan made inside the window that an offline counter sends later
+ * still turns them into Present.
+ */
 export async function markRestAbsent(_prev: FormState, formData: FormData): Promise<FormState> {
   const user = await requireSchoolAdmin();
   const date = String(formData.get("date") ?? "");
@@ -59,7 +65,7 @@ export async function markRestAbsent(_prev: FormState, formData: FormData): Prom
   const count = await schoolDb(user, async (tx) => {
     const n = await tx.$executeRaw`
       INSERT INTO attendance (student_id, date, school_id, status, source, marked_at, marked_by_id)
-      SELECT s.id, ${dateOnlyToDb(date)}::date, s.school_id, 'ABSENT'::attendance_status, 'MANUAL'::attendance_source, now(), ${user.id}
+      SELECT s.id, ${dateOnlyToDb(date)}::date, s.school_id, 'ABSENT'::attendance_status, 'AUTO'::attendance_source, now(), ${user.id}
       FROM students s
       WHERE s.status = 'ACTIVE' AND s.school_id = ${user.school.id}
         AND (${classId}::int IS NULL OR s.class_group_id = ${classId}::int)
@@ -78,4 +84,40 @@ export async function markRestAbsent(_prev: FormState, formData: FormData): Prom
   });
   refresh();
   return { ok: true, message: count ? `${count} student${count === 1 ? "" : "s"} marked absent.` : "Everyone already has a mark for that day." };
+}
+
+const DAY_REFUSED: Record<string, string> = {
+  open: "Attendance for that day is still open. It can be closed after the window and grace period end.",
+  finalized: "That day is already closed.",
+  "not-school-day": "That is not a school day in your attendance settings.",
+  reopened: "That day was reopened.",
+  "not-taken": "No one was marked present that day.",
+  waiting: "Some counter computers have not sent their scans yet.",
+};
+
+/**
+ * Closes a day now: everyone without a mark becomes absent (AUTO). An
+ * admin may close it even while counter computers still have scans to
+ * send - those scans still count when they arrive, if made in time.
+ */
+export async function closeDay(_prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await requireSchoolAdmin();
+  const date = String(formData.get("date") ?? "");
+  if (!isDateOnly(date)) return { error: "Invalid date." };
+  if (date > todayInZone(user.school.timezone)) return { error: "You can’t close a future day." };
+  const r = await schoolDb(user, (tx) => finalizeDay(tx, { schoolId: user.school.id, tz: user.school.timezone, date, byUserId: user.id, force: true }));
+  refresh();
+  if (!r.ok) return { error: DAY_REFUSED[r.reason] ?? "The day could not be closed." };
+  return { ok: true, message: `Day closed. ${r.absent} student${r.absent === 1 ? "" : "s"} marked absent.` };
+}
+
+/** Undoes closing a day: removes its automatic absents (manual marks and scans stay). */
+export async function reopenDayAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await requireSchoolAdmin();
+  const date = String(formData.get("date") ?? "");
+  if (!isDateOnly(date)) return { error: "Invalid date." };
+  const r = await schoolDb(user, (tx) => reopenDay(tx, { schoolId: user.school.id, date, byUserId: user.id }));
+  refresh();
+  if (!r.ok) return { error: "That day is not closed." };
+  return { ok: true, message: `Day reopened. ${r.removed} automatic absent mark${r.removed === 1 ? "" : "s"} removed.` };
 }

@@ -88,3 +88,19 @@ export async function setCounterActive(_prev: FormState, formData: FormData): Pr
   refresh();
   return { ok: true, message: isActive ? "Counter login enabled." : "Counter login disabled and signed out." };
 }
+
+/** Retire a counter computer (lost, replaced): it then no longer holds up closing days. It comes back by itself if it connects again. */
+export async function setDeviceActive(_prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await requireSchoolAdmin();
+  const id = String(formData.get("deviceId") ?? "");
+  if (!/^[0-9a-f-]{36}$/.test(id)) return { error: "Invalid request." };
+  const isActive = formData.get("active") === "true";
+  const n = await schoolDb(user, async (tx) => {
+    const r = await tx.counterDevice.updateMany({ where: { id }, data: { isActive } });
+    if (r.count) await insertAudit(tx, { action: isActive ? "device.activate" : "device.retire", schoolId: user.school.id, actorUserId: user.id, entityType: "counter_device", entityId: id });
+    return r.count;
+  });
+  if (!n) return { error: "Computer not found." };
+  refresh();
+  return { ok: true, message: isActive ? "Computer back in use." : "Computer retired." };
+}

@@ -44,7 +44,7 @@ type RawBoot = {
 };
 type Boot = Omit<RawBoot, "students"> & { students: Student[]; byId: Map<number, Student>; byToken: Map<string, Student> };
 type Mark = "P" | "A";
-type Cell = { m: Mark; t: string; pending?: boolean };
+type Cell = { m: Mark; t: string; pending?: boolean; auto?: boolean };
 /** studentId -> day of month -> mark */
 type Marks = Map<number, Map<number, Cell>>;
 /** One arrival shown in "This session". result null = still checking with the server. */
@@ -190,21 +190,21 @@ export function CounterApp() {
       const b = bootRef.current;
       if (!b || !m) return;
       const key = `marks:${b.school.id}:${m}`;
-      let rows: [number, number, Mark, string][] | undefined;
+      let rows: [number, number, Mark, string, number?][] | undefined;
       try {
-        rows = (await api<{ marks: [number, number, Mark, string][] }>(`/api/counter/marks?month=${m}`)).marks;
+        rows = (await api<{ marks: [number, number, Mark, string, number?][] }>(`/api/counter/marks?month=${m}`)).marks;
         kvSet(key, rows).catch(() => {});
         setOnline(true);
       } catch (e) {
         if (e instanceof SignedOut) return fail(e);
         setOnline(false);
-        rows = await kvGet<[number, number, Mark, string][]>(key).catch(() => undefined);
+        rows = await kvGet<[number, number, Mark, string, number?][]>(key).catch(() => undefined);
       }
       if (monthRef.current && monthRef.current !== m) return;
       const next: Marks = new Map();
-      for (const [sid, day, mk, t] of rows ?? []) {
+      for (const [sid, day, mk, t, auto] of rows ?? []) {
         if (!next.has(sid)) next.set(sid, new Map());
-        next.get(sid)!.set(day, { m: mk, t });
+        next.get(sid)!.set(day, { m: mk, t, auto: auto === 1 });
       }
       for (const e of await myQueue().catch(() => [] as QueuedEvent[])) {
         if (!e.local || e.local.date.slice(0, 7) !== m) continue;
@@ -759,7 +759,7 @@ export function CounterApp() {
                         const future = d > today;
                         const weekend = weekday(d) === 0 || weekday(d) === 6;
                         const bg = v?.m === "A" ? "bg-red-50" : d === today ? "bg-zinc-50" : weekend ? "bg-sticky-weekend" : "";
-                        const title = v ? `${v.m === "P" ? "Present" : "Absent"}${v.t ? ` · ${v.t}` : ""}${v.pending ? " · saved on this computer, not sent yet" : ""}` : undefined;
+                        const title = v ? `${v.m === "P" ? "Present" : v.auto ? "Absent (not scanned)" : "Absent"}${v.t && !v.auto ? ` · ${v.t}` : ""}${v.pending ? " · saved on this computer, not sent yet" : ""}` : undefined;
                         const content = v ? (
                           <span className={`text-[13px] font-semibold ${v.m === "P" ? (v.pending ? "text-emerald-500 underline decoration-dotted underline-offset-2" : "text-emerald-700") : "text-red-600"}`} title={title}>
                             {v.m}

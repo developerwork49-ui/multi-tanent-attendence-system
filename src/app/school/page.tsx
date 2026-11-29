@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { requireSchoolAdmin } from "@/lib/auth/dal";
 import { schoolDb } from "@/lib/db";
+import { autoFinalize } from "@/lib/finalize";
 import { percent } from "@/lib/format";
 import { saveUsageIfStale, storageStatus } from "@/lib/storage";
 import { isCurrent } from "@/lib/billing";
@@ -32,6 +33,8 @@ async function Dashboard() {
   const today = todayInZone(tz);
   const weekStart = addDays(today, -6);
 
+  // Close any recent day that is now safe to close (see lib/finalize).
+  await schoolDb(user, (tx) => autoFinalize(tx, user.school.id, tz)).catch((e) => console.error("autoFinalize failed", e));
   const d = await schoolDb(user, async (tx) => {
     const [active, inactive, classes, todayRows, week, recent, storage, capacity, subscription, cached] = await Promise.all([
       tx.student.count({ where: { status: "ACTIVE" } }),

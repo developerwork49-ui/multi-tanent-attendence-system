@@ -613,6 +613,28 @@ SELECT pg_temp.expect_fail('School A writes to the scan log',
 SELECT pg_temp.act_as('public');
 SELECT pg_temp.expect_count('Public sees no devices or scans', 'SELECT (SELECT count(*) FROM counter_devices) + (SELECT count(*) FROM scan_events)', 0);
 
+\echo '--- Phase 21: closed (finalized) days ---'
+SELECT pg_temp.act_as('counter', '9001');
+SELECT pg_temp.expect_ok('Counter closes a day of its school',
+  $q$INSERT INTO attendance_days (school_id, date, status, updated_at) VALUES (9001, '2026-11-18', 'FINALIZED', now())$q$);
+SELECT pg_temp.expect_fail('Counter reopens a day',
+  $q$UPDATE attendance_days SET status = 'REOPENED' WHERE school_id = 9001 AND date = '2026-11-18'$q$);
+SELECT pg_temp.expect_fail('Counter closes a day of School B',
+  $q$INSERT INTO attendance_days (school_id, date, status, updated_at) VALUES (9002, '2026-11-18', 'FINALIZED', now())$q$);
+SELECT pg_temp.expect_ok('Counter writes an automatic absent',
+  $q$INSERT INTO attendance (student_id, date, school_id, status, source) VALUES (9001, '2026-11-18', 9001, 'ABSENT', 'AUTO')$q$);
+SELECT pg_temp.act_as('school_admin', '9001');
+SELECT pg_temp.expect_fail('Unknown day status',
+  $q$INSERT INTO attendance_days (school_id, date, status, updated_at) VALUES (9001, '2026-11-17', 'MAYBE', now())$q$);
+SELECT pg_temp.expect_count('School A reopens its day',
+  $q$WITH u AS (UPDATE attendance_days SET status = 'REOPENED' WHERE date = '2026-11-18' RETURNING 1) SELECT count(*) FROM u$q$, 1);
+SELECT pg_temp.expect_fail('School A closes a day of School B',
+  $q$INSERT INTO attendance_days (school_id, date, status, updated_at) VALUES (9002, '2026-11-18', 'FINALIZED', now())$q$);
+SELECT pg_temp.act_as('school_admin', '9002');
+SELECT pg_temp.expect_count('School B sees none of School A''s days', 'SELECT count(*) FROM attendance_days', 0);
+SELECT pg_temp.act_as('public');
+SELECT pg_temp.expect_count('Public sees no closed days', 'SELECT count(*) FROM attendance_days', 0);
+
 -- Stop with an error if any check failed.
 DO $$
 DECLARE n int;

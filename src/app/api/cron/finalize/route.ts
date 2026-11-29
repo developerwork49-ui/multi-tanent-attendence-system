@@ -1,0 +1,32 @@
+import { timingSafeEqual } from "node:crypto";
+import { jobSchoolDb, systemDb } from "@/lib/db";
+import { autoFinalize } from "@/lib/finalize";
+
+/**
+ * Daily job (Vercel Cron, see vercel.json): closes recent school days that
+ * are safe to close, for every active school. Counter syncs and admin page
+ * views do the same during the day; this catches days nobody looked at.
+ *
+ * Runs only when the CRON_SECRET environment variable is set (at least 16
+ * characters); Vercel sends it as "Authorization: Bearer <secret>".
+ */
+export async function GET(req: Request) {
+  const secret = process.env.CRON_SECRET ?? "";
+  const given = req.headers.get("authorization") ?? "";
+  const expected = `Bearer ${secret}`;
+  const ok = secret.length >= 16 && given.length === expected.length && timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+  if (!ok) return Response.json({ ok: false }, { status: 401 });
+
+  const schools = await systemDb((tx) => tx.school.findMany({ where: { status: "ACTIVE" }, select: { id: true, timezone: true } }));
+  let closed = 0;
+  let failed = 0;
+  for (const s of schools) {
+    try {
+      closed += (await jobSchoolDb(s.id, (tx) => autoFinalize(tx, s.id, s.timezone))).length;
+    } catch (e) {
+      failed++;
+      console.error("cron finalize failed for school", s.id, e);
+    }
+  }
+  return Response.json({ ok: true, schools: schools.length, closed, failed }, { headers: { "Cache-Control": "no-store" } });
+}
