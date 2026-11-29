@@ -1,17 +1,17 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
-import { lookupCard, type CardData, type CardLookupState } from "./actions";
+import { lookupCard, type CardLookupState } from "./actions";
+import { drawCard, H, SCALE, W } from "./draw-card";
 
 /*
- * Self-service student ID card. The text comes from the school's records
- * (read-only). The photo is chosen on this device and drawn into the card
- * here in the browser: it is NEVER uploaded or saved anywhere.
+ * Self-service student ID card. The text and the attendance QR code come
+ * from the school's records (read-only). The photo is chosen on this
+ * device and drawn into the card here in the browser: it is NEVER uploaded
+ * or saved anywhere. Printing gives exactly one card-sized page
+ * (85.6 x 54 mm); "Save as PDF" makes a card-sized PDF.
  */
 
-/** ID-1 / CR80 card (85.6 x 54 mm) at 300 dpi. */
-const W = 1012;
-const H = 638;
 const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
 
 function formatCnicInput(raw: string): string {
@@ -19,114 +19,6 @@ function formatCnicInput(raw: string): string {
   if (d.length <= 5) return d;
   if (d.length <= 12) return `${d.slice(0, 5)}-${d.slice(5)}`;
   return `${d.slice(0, 5)}-${d.slice(5, 12)}-${d.slice(12)}`;
-}
-
-/** Largest font size (down to `min`) at which the text fits; returns the text, shortened with … if needed. */
-function fit(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, start: number, min: number, weight: number, family: string): string {
-  let size = start;
-  for (; size > min; size -= 2) {
-    ctx.font = `${weight} ${size}px ${family}`;
-    if (ctx.measureText(text).width <= maxWidth) return text;
-  }
-  ctx.font = `${weight} ${min}px ${family}`;
-  let t = text;
-  while (t.length > 1 && ctx.measureText(`${t}…`).width > maxWidth) t = t.slice(0, -1);
-  return t === text ? t : `${t.trimEnd()}…`;
-}
-
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
-function drawCard(canvas: HTMLCanvasElement, card: CardData, photo: HTMLImageElement | null, family: string) {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  canvas.width = W;
-  canvas.height = H;
-  ctx.clearRect(0, 0, W, H);
-
-  // Card body and border.
-  roundRect(ctx, 2, 2, W - 4, H - 4, 30);
-  ctx.fillStyle = "#ffffff";
-  ctx.fill();
-  ctx.save();
-  ctx.clip();
-
-  // Header band with the school name.
-  ctx.fillStyle = "#18181b";
-  ctx.fillRect(0, 0, W, 150);
-  ctx.fillStyle = "#ffffff";
-  ctx.textBaseline = "alphabetic";
-  ctx.fillText(fit(ctx, card.schoolName, W - 96, 44, 24, 700, family), 48, 74);
-  ctx.font = `600 22px ${family}`;
-  ctx.fillStyle = "#a1a1aa";
-  ctx.fillText("STUDENT  IDENTITY  CARD", 48, 116);
-
-  // Photo (cover-cropped into the frame).
-  const px = 48;
-  const py = 190;
-  const pw = 250;
-  const ph = 310;
-  ctx.save();
-  roundRect(ctx, px, py, pw, ph, 16);
-  ctx.clip();
-  if (photo) {
-    const scale = Math.max(pw / photo.naturalWidth, ph / photo.naturalHeight);
-    const sw = pw / scale;
-    const sh = ph / scale;
-    ctx.drawImage(photo, (photo.naturalWidth - sw) / 2, (photo.naturalHeight - sh) / 2, sw, sh, px, py, pw, ph);
-  } else {
-    ctx.fillStyle = "#f4f4f5";
-    ctx.fillRect(px, py, pw, ph);
-    ctx.fillStyle = "#a1a1aa";
-    ctx.font = `500 24px ${family}`;
-    ctx.textAlign = "center";
-    ctx.fillText("Photo", px + pw / 2, py + ph / 2 + 8);
-    ctx.textAlign = "left";
-  }
-  ctx.restore();
-  roundRect(ctx, px, py, pw, ph, 16);
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = "#d4d4d8";
-  ctx.stroke();
-
-  // Details.
-  const tx = 340;
-  const tw = W - tx - 48;
-  const field = (label: string, value: string, y: number, size: number) => {
-    ctx.fillStyle = "#71717a";
-    ctx.font = `600 20px ${family}`;
-    ctx.fillText(label, tx, y);
-    ctx.fillStyle = "#09090b";
-    ctx.fillText(fit(ctx, value, tw, size, 24, 700, family), tx, y + size + 6);
-  };
-  field("NAME", card.fullName, 218, 42);
-  field("CLASS", card.className ?? "—", 330, 34);
-  field("ROLL NO.", card.rollNo ?? "—", 436, 34);
-
-  // Footer.
-  ctx.fillStyle = "#e4e4e7";
-  ctx.fillRect(48, 540, W - 96, 2);
-  ctx.fillStyle = "#71717a";
-  ctx.font = `500 20px ${family}`;
-  const issued = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date());
-  ctx.fillText(`Issued ${issued}`, 48, 586);
-  ctx.textAlign = "right";
-  ctx.fillText("Details from the school's records", W - 48, 586);
-  ctx.textAlign = "left";
-  ctx.restore();
-
-  // Outer border.
-  roundRect(ctx, 2, 2, W - 4, H - 4, 30);
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = "#18181b";
-  ctx.stroke();
 }
 
 const inputClass =
@@ -195,7 +87,7 @@ export function CardMaker() {
 
   return (
     <>
-      <style>{"@page { margin: 12mm; }"}</style>
+      <style>{"@page { size: 85.6mm 54mm; margin: 0; } @media print { html, body { margin: 0 !important; padding: 0 !important; background: #fff; } }"}</style>
       <div className="mx-auto w-full max-w-3xl px-4 py-10 print:hidden sm:py-14">
         <h1 className="text-2xl font-semibold tracking-tight text-zinc-950">Make your student ID card</h1>
         <p className="mt-1 text-sm text-zinc-600">Enter your CNIC / B-Form number and date of birth. Your details come from your school&apos;s records.</p>
@@ -268,7 +160,7 @@ export function CardMaker() {
                     <dd className="mt-0.5 font-medium text-zinc-950">{v}</dd>
                   </div>
                 ))}
-                <p className="text-xs text-zinc-500">Something wrong? Only your school office can change these details.</p>
+                <p className="text-xs text-zinc-500">Something wrong? Only your school office can change these details. The QR code on the card marks your attendance at the school counter: keep the card safe.</p>
               </dl>
               <div>
                 <label htmlFor="photo" className="block text-sm font-medium text-zinc-900">
@@ -293,7 +185,7 @@ export function CardMaker() {
             </div>
 
             <div className="rounded-lg border border-zinc-200 bg-white p-5">
-              <canvas ref={canvasRef} width={W} height={H} className="mx-auto block h-auto w-full max-w-[540px]" aria-label="Your student ID card" />
+              <canvas ref={canvasRef} width={W * SCALE} height={H * SCALE} className="mx-auto block h-auto w-full max-w-[640px]" aria-label="Your student ID card" />
               <div className="mt-5 flex flex-wrap justify-center gap-2">
                 <button type="button" onClick={() => window.print()} disabled={!png} className={`${buttonClass} bg-zinc-900 text-white hover:bg-zinc-800`}>
                   Print card
@@ -304,7 +196,9 @@ export function CardMaker() {
                   </a>
                 )}
               </div>
-              <p className="mt-3 text-center text-xs text-zinc-500">To save as PDF, choose &quot;Save as PDF&quot; as the printer.</p>
+              <p className="mt-3 text-center text-xs text-zinc-500">
+                Prints at real ID-card size (85.6 × 54 mm). To get a PDF, choose &quot;Save as PDF&quot; as the printer. On a normal printer, keep the scale at 100%.
+              </p>
             </div>
           </div>
         )}
@@ -314,7 +208,7 @@ export function CardMaker() {
       {png && (
         <div className="hidden print:block">
           {/* eslint-disable-next-line @next/next/no-img-element -- a local, generated image */}
-          <img src={png} alt="Student ID card" style={{ width: "85.6mm", height: "54mm" }} />
+          <img src={png} alt="Student ID card" style={{ display: "block", width: "85.6mm", height: "54mm" }} />
         </div>
       )}
     </>

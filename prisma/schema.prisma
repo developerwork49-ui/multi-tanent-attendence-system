@@ -540,7 +540,8 @@ model AuditLog {
   ipAddress   String?  @map("ip_address") @db.VarChar(45)
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  school School? @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  /// Kept when a school is deleted (school_id becomes NULL): the log is append-only.
+  school School? @relation(fields: [schoolId], references: [id], onDelete: SetNull)
   actor  User?   @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
 
   @@index([schoolId, createdAt])

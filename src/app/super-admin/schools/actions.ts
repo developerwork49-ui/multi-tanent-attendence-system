@@ -11,6 +11,7 @@ import { hashPassword } from "@/lib/auth/password";
 import { destroyAllSessionsForUser, getClientIp } from "@/lib/auth/session";
 import { createSchoolSchema, MB, newAdminSchema, newPasswordSchema, updateSchoolSchema } from "@/lib/validation/school";
 import { invalid, readFields, safeValues, toId, type FormState } from "@/lib/form";
+import { deleteSchoolData } from "@/lib/school-delete";
 
 export type CreateSchoolState =
   | {
@@ -359,4 +360,49 @@ export async function setAdminActive(_prev: FormState, formData: FormData): Prom
   if (!active) await destroyAllSessionsForUser(adminId);
   refresh();
   return { ok: true };
+}
+
+/**
+ * PERMANENTLY deletes a school and everything it owns (students,
+ * attendance, classes, logins, subscriptions, payments, photos, counter
+ * data, requests, messages) in one transaction: all or nothing. The Super
+ * Admin must type the school's exact name. The audit log keeps the
+ * school's history and records the deletion.
+ */
+export async function deleteSchool(_prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await requireSuperAdmin();
+  const schoolId = toId(formData.get("schoolId"));
+  const typed = String(formData.get("confirmName") ?? "").trim();
+  if (!schoolId) return { error: "Invalid request." };
+  const ip = await getClientIp();
+  let deletedName = "";
+  try {
+    const result = await platformDb(
+      user,
+      async (tx) => {
+        // Lock the school first: nothing can be added to it while it is being deleted.
+        const [school] = await tx.$queryRaw<{ name: string; slug: string }[]>`SELECT name, slug FROM schools WHERE id = ${schoolId} FOR UPDATE`;
+        if (!school) return "missing" as const;
+        if (typed !== school.name.trim()) return "mismatch" as const;
+        const counts = await deleteSchoolData(tx, schoolId);
+        await insertAudit(tx, {
+          action: "school.delete",
+          actorUserId: user.id,
+          entityType: "school",
+          entityId: schoolId,
+          details: { name: school.name, slug: school.slug, ...counts },
+          ipAddress: ip,
+        });
+        deletedName = school.name;
+        return "deleted" as const;
+      },
+      { timeout: 120_000 },
+    );
+    if (result === "missing") return { error: "This school no longer exists." };
+    if (result === "mismatch") return { error: "The name you typed does not match the school's name. Nothing was deleted.", values: { confirmName: typed } };
+  } catch (error) {
+    console.error("deleteSchool failed", schoolId, error);
+    return { error: "The school could not be deleted. Nothing was changed.", values: { confirmName: typed } };
+  }
+  redirect(`/super-admin/schools?deleted=${encodeURIComponent(deletedName)}`);
 }

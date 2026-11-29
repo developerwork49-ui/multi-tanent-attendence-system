@@ -71,6 +71,7 @@ const ACTION_LABELS: Record<string, string> = {
   "user.account_setup": "New school admin set up their login",
   "contact.handled": "Contact message handled",
   "contact.reopened": "Contact message reopened",
+  "school.delete": "School permanently deleted",
 };
 
 async function Dashboard() {

@@ -5,7 +5,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { requireSuperAdmin } from "@/lib/auth/dal";
 import { platformDb } from "@/lib/db";
 import { PageSkeleton } from "@/components/page-skeleton";
-import { Badge, Button, ButtonLink, Card, EmptyState, PageHeader, Pagination, StatusBadge, filterBar, rowLink, subtleLink, tbodyRow, td, th, theadRow, inputBase } from "@/components/ui";
+import { Alert, Badge, Button, ButtonLink, Card, EmptyState, PageHeader, Pagination, StatusBadge, filterBar, rowLink, subtleLink, tbodyRow, td, th, theadRow, inputBase } from "@/components/ui";
 import { SubscriptionBadge } from "@/components/billing-ui";
 import { isCurrent } from "@/lib/billing";
 import { formatBytes } from "@/lib/format";
@@ -103,7 +103,15 @@ async function SchoolsList({ searchParams }: { searchParams: PageProps<"/super-a
     return `/super-admin/schools${s ? `?${s}` : ""}`;
   };
 
+  const deleted = typeof params.deleted === "string" ? params.deleted.slice(0, 200) : "";
+
   return (
+    <>
+    {deleted && (
+      <div className="mb-4">
+        <Alert tone="success">“{deleted}” and all its data were permanently deleted.</Alert>
+      </div>
+    )}
     <Card>
       {/* Plain GET form: filters live in the URL, so results can be bookmarked/shared. */}
       <form className={filterBar} role="search">
@@ -218,5 +226,6 @@ async function SchoolsList({ searchParams }: { searchParams: PageProps<"/super-a
 
       <Pagination page={page} pageSize={PAGE_SIZE} total={total} href={link} noun="schools" />
     </Card>
+    </>
   );
 }

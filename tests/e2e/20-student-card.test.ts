@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { Client, Form, makeSchool, sys, testCnic, uid } from "./lib";
 import { newQrToken } from "../../src/lib/students";
 
-type CardState = { error?: string; cards?: { fullName: string; className: string | null; rollNo: string | null; schoolName: string }[] };
+type CardState = { error?: string; cards?: { fullName: string; className: string | null; rollNo: string | null; schoolName: string; qr: string }[] };
 
 test("Public student card (/student-card)", async (t) => {
   const school = await makeSchool({});
@@ -32,11 +32,10 @@ test("Public student card (/student-card)", async (t) => {
     }
   });
 
-  await t.test("CNIC + date of birth unlock only the card text", async () => {
+  await t.test("CNIC + date of birth unlock only what is printed on the card", async () => {
     const c = visitor();
     const ok = await lookup(c, { cnic: cnic.replace(/-/g, ""), dob: "2013-02-14" });
-    assert.deepEqual(ok.result?.cards, [{ fullName: "Card Kid", className: "Grade 6 - A", rollNo: "9", schoolName: school.name }]);
-    assert.ok(!ok.html.includes(student.qrToken), "the attendance QR token is never sent");
+    assert.deepEqual(ok.result?.cards, [{ fullName: "Card Kid", className: "Grade 6 - A", rollNo: "9", schoolName: school.name, qr: `ATT1:${student.qrToken}` }]);
     const wrong = await lookup(c, { cnic, dob: "2013-02-15" });
     assert.match(wrong.result?.error ?? "", /No student found/);
     const bad = await lookup(c, { cnic: "123", dob: "2013-02-14" });

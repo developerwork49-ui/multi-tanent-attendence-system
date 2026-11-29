@@ -5,17 +5,26 @@ import { studentCardDb, systemDb } from "@/lib/db";
 import { getClientIp } from "@/lib/auth/session";
 import { dateOnlyToDb, todayInZone } from "@/lib/dates";
 import { normalizeCnic } from "@/lib/validation/student";
+import { qrPayload } from "@/lib/students";
 
 /*
  * Public student card lookup (/student-card). A student proves who they
  * are with their CNIC / B-Form number AND date of birth; the database then
  * shows only that one active student (see the student_card scope). Only
- * the text printed on the card is returned - never ids, contact details or
- * the attendance QR code. Nothing is saved except a hashed attempt log for
- * rate limiting.
+ * what is printed on the card is returned: name, class, roll no., school
+ * and the attendance QR code (the same code as on the school's printed
+ * card) - never ids or contact details. Nothing is saved except a hashed
+ * attempt log for rate limiting.
  */
 
-export type CardData = { fullName: string; className: string | null; rollNo: string | null; schoolName: string };
+export type CardData = {
+  fullName: string;
+  className: string | null;
+  rollNo: string | null;
+  schoolName: string;
+  /** Text of the attendance QR code ("ATT1:<token>"). */
+  qr: string;
+};
 export type CardLookupState = { error?: string; cards?: CardData[] } | undefined;
 
 /** Lookups per network per hour, and failed tries per CNIC per hour (stops guessing birth dates). */
@@ -49,7 +58,7 @@ export async function lookupCard(_prev: CardLookupState, formData: FormData): Pr
       where: { cnic, dateOfBirth: dateOnlyToDb(dob), status: "ACTIVE", school: { status: "ACTIVE" } },
       orderBy: { createdAt: "desc" },
       take: 3,
-      select: { fullName: true, rollNo: true, classGroup: { select: { name: true } }, school: { select: { name: true } } },
+      select: { fullName: true, rollNo: true, qrToken: true, classGroup: { select: { name: true } }, school: { select: { name: true } } },
     }),
   );
 
@@ -60,5 +69,7 @@ export async function lookupCard(_prev: CardLookupState, formData: FormData): Pr
   }).catch((e) => console.error("card lookup log failed", e));
 
   if (!rows.length) return { error: NOT_FOUND };
-  return { cards: rows.map((r) => ({ fullName: r.fullName, className: r.classGroup?.name ?? null, rollNo: r.rollNo, schoolName: r.school.name })) };
+  return {
+    cards: rows.map((r) => ({ fullName: r.fullName, className: r.classGroup?.name ?? null, rollNo: r.rollNo, schoolName: r.school.name, qr: qrPayload(r.qrToken) })),
+  };
 }

@@ -15,6 +15,7 @@ import { storageStatus } from "@/lib/storage";
 import { PAYMENT_METHOD_LABEL, PERIOD_LABEL, isCurrent, minorToInput } from "@/lib/billing";
 import { dbToDateOnly, todayInZone } from "@/lib/dates";
 import { SubscriptionBadge, StorageMeter } from "@/components/billing-ui";
+import { DeleteSchool } from "../_components/delete-school";
 import { ActionButton } from "@/components/action-button";
 import { AssignPlanForm, RecordPaymentForm } from "./billing-forms";
 import { cancelSubscription, extendSubscription } from "../../billing/actions";
@@ -57,14 +58,22 @@ async function SchoolDetail({ params, searchParams }: PageProps<"/super-admin/sc
       },
     });
     if (!school) return null;
-    const [plans, storage] = await Promise.all([
+    const [plans, storage, counts] = await Promise.all([
       tx.plan.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { priceMinor: "asc" }] }),
       storageStatus(tx, school.id),
+      Promise.all([
+        tx.student.count({ where: { schoolId: school.id } }),
+        tx.attendance.count({ where: { schoolId: school.id } }),
+        tx.classGroup.count({ where: { schoolId: school.id } }),
+        tx.user.count({ where: { schoolId: school.id } }),
+        tx.subscription.count({ where: { schoolId: school.id } }),
+        tx.payment.count({ where: { schoolId: school.id } }),
+      ]).then(([students, attendance, classes, logins, subscriptions, payments]) => ({ students, attendance, classes, logins, subscriptions, payments })),
     ]);
-    return { school, plans, storage };
+    return { school, plans, storage, counts };
   });
   if (!data) notFound();
-  const { school, plans, storage } = data;
+  const { school, plans, storage, counts } = data;
   const current = school.subscriptions.find((s) => s.status === "ACTIVE" || s.status === "TRIAL");
   const today = todayInZone(school.timezone);
 
@@ -301,6 +310,10 @@ async function SchoolDetail({ params, searchParams }: PageProps<"/super-admin/sc
             </div>
           </Card>
         </div>
+      </div>
+
+      <div className="mt-8">
+        <DeleteSchool schoolId={school.id} name={school.name} counts={counts} />
       </div>
     </>
   );
