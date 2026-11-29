@@ -17,7 +17,8 @@
     "db:deploy": "prisma migrate deploy",
     "create-super-admin": "tsx scripts/create-super-admin.ts",
     "reset-password": "tsx scripts/reset-password.ts",
-    "test:e2e": "tsx scripts/run-e2e.ts"
+    "test:e2e": "tsx scripts/run-e2e.ts",
+    "load-test": "tsx scripts/load-test.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",

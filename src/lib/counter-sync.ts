@@ -64,37 +64,48 @@ export async function syncCounter(user: CounterContext, body: SyncBody) {
   let offset = receivedAt.getTime() - new Date(body.sentAt).getTime();
   if (Math.abs(offset) < OFFSET_NOISE_MS || Math.abs(offset) > MAX_OFFSET_MS) offset = 0;
 
-  // Register / refresh the device. A device id belonging to another school
-  // is invisible here (Row-Level Security) and the insert then fails.
-  try {
-    await counterDb(user, (tx) =>
-      tx.counterDevice.upsert({
-        where: { id: body.deviceId },
-        create: { id: body.deviceId, schoolId: user.school.id, userId: user.id, label: body.deviceName, lastSeenAt: receivedAt, pendingCount: body.remaining + body.events.length },
-        update: { userId: user.id, label: body.deviceName, lastSeenAt: receivedAt, isActive: true, pendingCount: body.remaining + body.events.length },
-      }),
-    );
-  } catch {
-    throw new DeviceConflict();
-  }
-
-  const results: SyncOutcome[] = [];
-  for (const e of body.events) {
+  // Register / refresh the device (inside the first transaction, to keep
+  // round trips low). A device id belonging to another school is invisible
+  // here (Row-Level Security), so the insert fails: DeviceConflict.
+  const pending = body.remaining + body.events.length;
+  const registerDevice = async (tx: Tx, done: boolean) => {
     try {
-      results.push(await processEvent(user, body.deviceId, e, offset, receivedAt));
+      await tx.counterDevice.upsert({
+        where: { id: body.deviceId },
+        create: { id: body.deviceId, schoolId: user.school.id, userId: user.id, label: body.deviceName, lastSeenAt: receivedAt, pendingCount: pending, lastSyncedAt: done ? receivedAt : null },
+        update: { userId: user.id, label: body.deviceName, lastSeenAt: receivedAt, isActive: true, pendingCount: pending, ...(done ? { lastSyncedAt: receivedAt } : {}) },
+      });
+    } catch {
+      throw new DeviceConflict();
+    }
+  };
+
+  let left = body.remaining;
+  if (!body.events.length) {
+    // Heartbeat: one transaction.
+    await counterDb(user, (tx) => registerDevice(tx, body.remaining === 0));
+  }
+  const results: SyncOutcome[] = [];
+  for (const [i, e] of body.events.entries()) {
+    try {
+      results.push(await processEvent(user, body.deviceId, e, offset, receivedAt, i === 0 ? (tx) => registerDevice(tx, false) : undefined));
     } catch (error) {
+      if (error instanceof DeviceConflict) throw error;
       console.error("counter sync event failed", e.id, error);
       results.push({ id: e.id, error: "Not saved yet; will retry." });
+      // The device registration was rolled back with that event: do it on its own.
+      if (i === 0) await counterDb(user, (tx) => registerDevice(tx, false));
     }
   }
-  const failed = results.filter((r) => "error" in r).length;
-  const left = body.remaining + failed;
-  await counterDb(user, (tx) =>
-    tx.counterDevice.update({
-      where: { id: body.deviceId },
-      data: { pendingCount: left, ...(left === 0 ? { lastSyncedAt: receivedAt } : {}) },
-    }),
-  );
+  if (body.events.length) {
+    left += results.filter((r) => "error" in r).length;
+    await counterDb(user, (tx) =>
+      tx.counterDevice.updateMany({
+        where: { id: body.deviceId },
+        data: { pendingCount: left, ...(left === 0 ? { lastSyncedAt: receivedAt } : {}) },
+      }),
+    );
+  }
   // This computer just delivered everything: a closed day may now be safe to finalize.
   if (left === 0 && Date.now() - (lastFinalizeCheck.get(user.school.id) ?? 0) > 60_000) {
     lastFinalizeCheck.set(user.school.id, Date.now());
@@ -109,6 +120,8 @@ async function processEvent(
   e: SyncBody["events"][number],
   offset: number,
   receivedAt: Date,
+  /** Runs first inside the same transaction (device registration). */
+  before?: (tx: Tx) => Promise<void>,
 ): Promise<SyncOutcome> {
   const tz = user.school.timezone;
   let at = new Date(new Date(e.at).getTime() + offset);
@@ -117,6 +130,7 @@ async function processEvent(
   const date = todayInZone(tz, at);
 
   return counterDb(user, async (tx) => {
+    if (before) await before(tx);
     // Same id sent twice at the same moment: the second waits here.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${e.id}, 20))`;
     const seen = await tx.scanEvent.findUnique({ where: { id: e.id } });

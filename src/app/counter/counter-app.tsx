@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { daysOfMonth, monthLabel, shiftMonth, todayInZone, weekday } from "@/lib/dates";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { daysOfMonth, dtf, monthLabel, shiftMonth, todayInZone, weekday } from "@/lib/dates";
 import { windowState, type Schedule, type WindowState } from "@/lib/attendance-window";
 import type { ScanResult, ScannedStudent } from "@/lib/scan-types";
 import { tokenFromScan } from "@/lib/qr-format";
@@ -84,8 +84,8 @@ function parseBoot(d: RawBoot): Boot {
   return { ...d, students, byId: new Map(students.map((s) => [s.id, s])), byToken: new Map(students.map((s) => [s.token, s])) };
 }
 
-const hhmm = (d: Date, tz: string) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: tz }).format(d);
-const hhmmss = (d: Date, tz: string) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone: tz }).format(d);
+const hhmm = (d: Date, tz: string) => dtf("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: tz }).format(d);
+const hhmmss = (d: Date, tz: string) => dtf("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone: tz }).format(d);
 const BAD: ScanResult["kind"][] = ["unknown", "inactive", "invalid", "expired", "conflict"];
 
 let audio: AudioContext | null = null;
@@ -352,7 +352,8 @@ export function CounterApp() {
 
   // Clock; heartbeat (sync + other counters' marks); fresh student list now and then.
   useEffect(() => {
-    const clock = setInterval(() => setNow(new Date()), 1000);
+    // Logic (today, window) needs minute precision; the visible clock ticks on its own.
+    const clock = setInterval(() => setNow(new Date()), 15_000);
     return () => clearInterval(clock);
   }, []);
   useEffect(() => {
@@ -517,6 +518,16 @@ export function CounterApp() {
     await logout();
   }
 
+  const days = useMemo(() => (month ? daysOfMonth(month) : []), [month]);
+  const rows = useMemo(() => {
+    const f = filter.trim().toLowerCase();
+    return (boot?.students ?? [])
+      .filter((s) => s.active)
+      .filter((s) => classId === "all" || (classId === "none" ? s.classId === null : s.classId === Number(classId)))
+      .filter((s) => !f || s.name.toLowerCase().includes(f) || s.gr.toLowerCase().includes(f) || (s.roll ?? "").toLowerCase() === f)
+      .sort((a, b) => (className.get(a.classId ?? 0) ?? "~").localeCompare(className.get(b.classId ?? 0) ?? "~") || (a.roll ?? "").localeCompare(b.roll ?? "", undefined, { numeric: true }) || a.name.localeCompare(b.name));
+  }, [boot, classId, filter, className]);
+
   if (signedOut) {
     return (
       <div className="flex flex-1 items-center justify-center p-8">
@@ -535,13 +546,6 @@ export function CounterApp() {
     return <div className="flex flex-1 items-center justify-center p-8 text-center text-sm text-zinc-500">{loadError ?? "Loading the register…"}</div>;
   }
 
-  const days = month ? daysOfMonth(month) : [];
-  const f = filter.trim().toLowerCase();
-  const rows = boot.students
-    .filter((s) => s.active)
-    .filter((s) => classId === "all" || (classId === "none" ? s.classId === null : s.classId === Number(classId)))
-    .filter((s) => !f || s.name.toLowerCase().includes(f) || s.gr.toLowerCase().includes(f) || (s.roll ?? "").toLowerCase() === f)
-    .sort((a, b) => (className.get(a.classId ?? 0) ?? "~").localeCompare(className.get(b.classId ?? 0) ?? "~") || (a.roll ?? "").localeCompare(b.roll ?? "", undefined, { numeric: true }) || a.name.localeCompare(b.name));
   const todayDay = month === today.slice(0, 7) ? Number(today.slice(8)) : null;
   const presentToday = todayDay ? [...marks.values()].filter((r) => r.get(todayDay)?.m === "P").length : 0;
   const activeCount = boot.students.filter((s) => s.active).length;
@@ -561,9 +565,7 @@ export function CounterApp() {
         <WindowBadge win={win} />
         <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
           <SyncStatus online={online} pending={pendingCount} lastSync={lastSync} tz={tz} persistent={isPersistent()} />
-          <span className="tabular-nums text-zinc-700">
-            {new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: tz }).format(now)}
-          </span>
+          <Clock tz={tz} />
           <span className="text-zinc-500">{boot.operator.name}</span>
           <form action={signOut}>
             <button type="submit" className="text-sm font-medium text-zinc-600 hover:text-zinc-950">
@@ -575,7 +577,7 @@ export function CounterApp() {
       {(rosterSavedAt || notice) && (
         <div className="flex items-center justify-between gap-4 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900" role="status">
           <span>
-            {rosterSavedAt && `Working offline with the student list saved ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: tz }).format(new Date(rosterSavedAt))}. Scans are saved on this computer. `}
+            {rosterSavedAt && `Working offline with the student list saved ${dtf("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: tz }).format(new Date(rosterSavedAt))}. Scans are saved on this computer. `}
             {notice}
           </span>
           {notice && (
@@ -704,93 +706,130 @@ export function CounterApp() {
             </label>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-auto">
-            <table className="border-separate border-spacing-0 text-xs">
-              <thead>
-                <tr>
-                  <th scope="col" className="sticky left-0 top-0 z-30 min-w-52 border-b border-r border-zinc-200 bg-zinc-50 px-3 py-2 text-left font-medium text-zinc-500">
-                    Student
-                  </th>
-                  <th scope="col" className="sticky top-0 z-20 border-b border-r border-zinc-200 bg-zinc-50 px-2 py-2 text-left font-medium text-zinc-500">
-                    GR No.
-                  </th>
-                  {days.map((d) => {
-                    const day = Number(d.slice(8));
-                    const isToday = d === today;
-                    const weekend = weekday(d) === 0 || weekday(d) === 6;
-                    return (
-                      <th
-                        key={d}
-                        scope="col"
-                        className={`sticky top-0 z-20 min-w-8 border-b border-r border-zinc-200 px-0 py-1 text-center font-medium tabular-nums ${isToday ? "bg-zinc-900 text-white" : weekend ? "bg-sticky-weekend text-zinc-400" : "bg-zinc-50 text-zinc-600"}`}
-                      >
-                        <div className={`text-[10px] font-normal ${isToday ? "text-zinc-300" : ""}`}>{WEEKDAY[weekday(d)]}</div>
-                        {day}
-                      </th>
-                    );
-                  })}
-                  <th scope="col" className="sticky top-0 z-20 border-b border-zinc-200 bg-zinc-50 px-2 py-2 text-right font-medium text-zinc-500">
-                    P
-                  </th>
-                  <th scope="col" className="sticky top-0 z-20 border-b border-zinc-200 bg-zinc-50 px-2 py-2 text-right font-medium text-zinc-500">
-                    A
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((s) => {
-                  const row = marks.get(s.id);
-                  let p = 0;
-                  let a = 0;
-                  row?.forEach((v) => (v.m === "P" ? p++ : a++));
-                  return (
-                    <tr key={s.id} className="group">
-                      <th scope="row" className="sticky left-0 z-10 border-b border-r border-zinc-200 bg-white px-3 py-1 text-left font-normal group-hover:bg-zinc-50">
-                        <span className="block max-w-52 truncate text-[13px] font-medium text-zinc-950">{s.name}</span>
-                        <span className="text-[11px] text-zinc-500">
-                          {s.classId ? className.get(s.classId) : "No class"}
-                          {s.roll && ` · Roll ${s.roll}`}
-                        </span>
-                      </th>
-                      <td className="whitespace-nowrap border-b border-r border-zinc-100 px-2 tabular-nums text-zinc-600">{s.gr}</td>
-                      {days.map((d) => {
-                        const day = Number(d.slice(8));
-                        const v = row?.get(day);
-                        const future = d > today;
-                        const weekend = weekday(d) === 0 || weekday(d) === 6;
-                        const bg = v?.m === "A" ? "bg-red-50" : d === today ? "bg-zinc-50" : weekend ? "bg-sticky-weekend" : "";
-                        const title = v ? `${v.m === "P" ? "Present" : v.auto ? "Absent (not scanned)" : "Absent"}${v.t && !v.auto ? ` · ${v.t}` : ""}${v.pending ? " · saved on this computer, not sent yet" : ""}` : undefined;
-                        const content = v ? (
-                          <span className={`text-[13px] font-semibold ${v.m === "P" ? (v.pending ? "text-emerald-500 underline decoration-dotted underline-offset-2" : "text-emerald-700") : "text-red-600"}`} title={title}>
-                            {v.m}
-                          </span>
-                        ) : (
-                          <span className="text-zinc-300">·</span>
-                        );
-                        return (
-                          <td key={d} className={`h-9 border-b border-r border-zinc-100 p-0 text-center ${bg}`}>
-                            {edit && online && !future && !v?.pending ? (
-                              <button type="button" onClick={() => cycle(s, d)} className="flex h-full w-full items-center justify-center hover:bg-zinc-100" aria-label={`${s.name}, ${d}: ${v ? v.m : "no record"}. Change.`}>
-                                {content}
-                              </button>
-                            ) : (
-                              content
-                            )}
-                          </td>
-                        );
-                      })}
-                      <td className="border-b border-zinc-100 px-2 text-right font-medium tabular-nums text-zinc-950">{p}</td>
-                      <td className="border-b border-zinc-100 px-2 text-right tabular-nums text-zinc-500">{a}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            {rows.length === 0 && <p className="p-8 text-center text-sm text-zinc-500">No students match.</p>}
-          </div>
+          <RegisterTable rows={rows} days={days} today={today} marks={marks} edit={edit && online} className={className} onCycle={cycle} />
         </section>
       </div>
     </div>
+  );
+}
+
+/** The month grid. Memoized: it only re-renders when its data changes, not on every clock tick. */
+const RegisterTable = memo(function RegisterTable({
+  rows,
+  days,
+  today,
+  marks,
+  edit,
+  className,
+  onCycle,
+}: {
+  rows: Student[];
+  days: string[];
+  today: string;
+  marks: Marks;
+  edit: boolean;
+  className: Map<number, string>;
+  onCycle: (s: Student, date: string) => void;
+}) {
+  return (
+    <div className="min-h-0 flex-1 overflow-auto">
+      <table className="border-separate border-spacing-0 text-xs">
+        <thead>
+          <tr>
+            <th scope="col" className="sticky left-0 top-0 z-30 min-w-52 border-b border-r border-zinc-200 bg-zinc-50 px-3 py-2 text-left font-medium text-zinc-500">
+              Student
+            </th>
+            <th scope="col" className="sticky top-0 z-20 border-b border-r border-zinc-200 bg-zinc-50 px-2 py-2 text-left font-medium text-zinc-500">
+              GR No.
+            </th>
+            {days.map((d) => {
+              const day = Number(d.slice(8));
+              const isToday = d === today;
+              const weekend = weekday(d) === 0 || weekday(d) === 6;
+              return (
+                <th
+                  key={d}
+                  scope="col"
+                  className={`sticky top-0 z-20 min-w-8 border-b border-r border-zinc-200 px-0 py-1 text-center font-medium tabular-nums ${isToday ? "bg-zinc-900 text-white" : weekend ? "bg-sticky-weekend text-zinc-400" : "bg-zinc-50 text-zinc-600"}`}
+                >
+                  <div className={`text-[10px] font-normal ${isToday ? "text-zinc-300" : ""}`}>{WEEKDAY[weekday(d)]}</div>
+                  {day}
+                </th>
+              );
+            })}
+            <th scope="col" className="sticky top-0 z-20 border-b border-zinc-200 bg-zinc-50 px-2 py-2 text-right font-medium text-zinc-500">
+              P
+            </th>
+            <th scope="col" className="sticky top-0 z-20 border-b border-zinc-200 bg-zinc-50 px-2 py-2 text-right font-medium text-zinc-500">
+              A
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((s) => {
+            const row = marks.get(s.id);
+            let p = 0;
+            let a = 0;
+            row?.forEach((v) => (v.m === "P" ? p++ : a++));
+            return (
+              <tr key={s.id} className="group">
+                <th scope="row" className="sticky left-0 z-10 border-b border-r border-zinc-200 bg-white px-3 py-1 text-left font-normal group-hover:bg-zinc-50">
+                  <span className="block max-w-52 truncate text-[13px] font-medium text-zinc-950">{s.name}</span>
+                  <span className="text-[11px] text-zinc-500">
+                    {s.classId ? className.get(s.classId) : "No class"}
+                    {s.roll && ` · Roll ${s.roll}`}
+                  </span>
+                </th>
+                <td className="whitespace-nowrap border-b border-r border-zinc-100 px-2 tabular-nums text-zinc-600">{s.gr}</td>
+                {days.map((d) => {
+                  const day = Number(d.slice(8));
+                  const v = row?.get(day);
+                  const future = d > today;
+                  const weekend = weekday(d) === 0 || weekday(d) === 6;
+                  const bg = v?.m === "A" ? "bg-red-50" : d === today ? "bg-zinc-50" : weekend ? "bg-sticky-weekend" : "";
+                  const title = v ? `${v.m === "P" ? "Present" : v.auto ? "Absent (not scanned)" : "Absent"}${v.t && !v.auto ? ` · ${v.t}` : ""}${v.pending ? " · saved on this computer, not sent yet" : ""}` : undefined;
+                  const content = v ? (
+                    <span className={`text-[13px] font-semibold ${v.m === "P" ? (v.pending ? "text-emerald-500 underline decoration-dotted underline-offset-2" : "text-emerald-700") : "text-red-600"}`} title={title}>
+                      {v.m}
+                    </span>
+                  ) : (
+                    <span className="text-zinc-300">·</span>
+                  );
+                  return (
+                    <td key={d} className={`h-9 border-b border-r border-zinc-100 p-0 text-center ${bg}`}>
+                      {edit && !future && !v?.pending ? (
+                        <button type="button" onClick={() => onCycle(s, d)} className="flex h-full w-full items-center justify-center hover:bg-zinc-100" aria-label={`${s.name}, ${d}: ${v ? v.m : "no record"}. Change.`}>
+                          {content}
+                        </button>
+                      ) : (
+                        content
+                      )}
+                    </td>
+                  );
+                })}
+                <td className="border-b border-zinc-100 px-2 text-right font-medium tabular-nums text-zinc-950">{p}</td>
+                <td className="border-b border-zinc-100 px-2 text-right tabular-nums text-zinc-500">{a}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {rows.length === 0 && <p className="p-8 text-center text-sm text-zinc-500">No students match.</p>}
+    </div>
+  );
+});
+
+/** The header clock (ticks every second without re-rendering the register). */
+function Clock({ tz }: { tz: string }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <span className="tabular-nums text-zinc-700">
+      {dtf("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: tz }).format(now)}
+    </span>
   );
 }
 

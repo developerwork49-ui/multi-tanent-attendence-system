@@ -7,7 +7,7 @@ import { autoFinalize } from "@/lib/finalize";
 import { percent } from "@/lib/format";
 import { saveUsageIfStale, storageStatus } from "@/lib/storage";
 import { isCurrent } from "@/lib/billing";
-import { addDays, dateOnlyLabel, dateOnlyToDb, dbToDateOnly, timeInZone, todayInZone, weekday } from "@/lib/dates";
+import { addDays, dateOnlyLabel, dateOnlyToDb, dbToDateOnly, dtf, timeInZone, todayInZone, weekday } from "@/lib/dates";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { StudentPhoto } from "@/components/student-photo";
 import { StorageMeter, SubscriptionBadge } from "@/components/billing-ui";
@@ -77,7 +77,7 @@ async function Dashboard() {
 
   const bars = days.map((day) => ({
     key: day,
-    label: new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" }).format(dateOnlyToDb(day)),
+    label: dtf("en-GB", { weekday: "short", timeZone: "UTC" }).format(dateOnlyToDb(day)),
     value: perDay.get(day) ?? 0,
     highlight: day === today,
     muted: weekday(day) === 0 || weekday(day) === 6,

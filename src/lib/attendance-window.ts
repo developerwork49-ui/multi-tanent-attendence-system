@@ -1,4 +1,4 @@
-import { todayInZone, weekday } from "@/lib/dates";
+import { dtf, todayInZone, weekday } from "@/lib/dates";
 
 /*
  * The school's daily attendance window (set by the School Admin).
@@ -38,7 +38,7 @@ export function parseTime(v: string): number | null {
 
 /** Minutes since midnight in the school's time zone. */
 export function minuteInZone(timeZone: string, at = new Date()): number {
-  const parts = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).formatToParts(at);
+  const parts = dtf("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).formatToParts(at);
   const h = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
   const m = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
   return h * 60 + m;

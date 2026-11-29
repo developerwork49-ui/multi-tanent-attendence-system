@@ -647,6 +647,21 @@ SELECT pg_temp.expect_count('Counter sees no measurements', 'SELECT count(*) FRO
 SELECT pg_temp.act_as('public');
 SELECT pg_temp.expect_count('Public sees no measurements', 'SELECT count(*) FROM db_size_snapshots', 0);
 
+\echo '--- Phase 23: demo data; the audit log stays append-only for real schools ---'
+SELECT pg_temp.act_as('system');
+UPDATE schools SET is_demo = true WHERE id = 9002;
+INSERT INTO audit_logs (school_id, action) VALUES (9001, 'test.real'), (9002, 'test.demo');
+SELECT pg_temp.act_as('super_admin');
+SELECT pg_temp.expect_count('Super Admin cannot delete a real school''s audit entries',
+  $q$WITH d AS (DELETE FROM audit_logs WHERE school_id = 9001 AND action = 'test.real' RETURNING 1) SELECT count(*) FROM d$q$, 0);
+SELECT pg_temp.expect_count('Super Admin cannot delete platform audit entries',
+  $q$WITH d AS (DELETE FROM audit_logs WHERE school_id IS NULL RETURNING 1) SELECT count(*) FROM d$q$, 0);
+SELECT pg_temp.expect_count('Super Admin removes a demo school''s audit entries',
+  $q$WITH d AS (DELETE FROM audit_logs WHERE school_id = 9002 AND action = 'test.demo' RETURNING 1) SELECT count(*) FROM d$q$, 1);
+SELECT pg_temp.act_as('school_admin', '9002');
+SELECT pg_temp.expect_count('A demo school''s own admin cannot delete audit entries',
+  $q$WITH d AS (DELETE FROM audit_logs RETURNING 1) SELECT count(*) FROM d$q$, 0);
+
 -- Stop with an error if any check failed.
 DO $$
 DECLARE n int;

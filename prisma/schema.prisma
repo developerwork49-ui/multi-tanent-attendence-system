@@ -129,6 +129,10 @@ model School {
   storageUsedBytes          BigInt    @default(0) @map("storage_used_bytes")
   storageCalculatedAt       DateTime? @map("storage_calculated_at") @db.Timestamptz(3)
 
+  /// Demo / load-test school: shown with a "Demo" label and removed with
+  /// everything it owns by "Remove demo data" (Super Admin).
+  isDemo Boolean @default(false) @map("is_demo")
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -219,6 +223,8 @@ model Plan {
   /// Inactive plans stay attached to existing subscriptions but can't be
   /// chosen for new ones, and are hidden from the public pricing page.
   isActive          Boolean       @default(true) @map("is_active")
+  /// Internal plan used only by demo schools (removed with the demo data).
+  isDemo            Boolean       @default(false) @map("is_demo")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)

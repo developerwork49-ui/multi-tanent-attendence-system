@@ -1,3 +1,5 @@
+import { dtf } from "@/lib/dates";
+
 /** All IANA time zones this server knows (e.g. "Asia/Karachi"), plus UTC. */
 export const TIME_ZONES: readonly string[] = [
   "UTC",
@@ -12,7 +14,7 @@ export function isValidTimeZone(zone: string): boolean {
 
 /** e.g. "UTC+05:00" for display next to a zone name. */
 export function utcOffsetLabel(zone: string, at = new Date()): string {
-  const part = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" })
+  const part = dtf("en-US", { timeZone: zone, timeZoneName: "longOffset" })
     .formatToParts(at)
     .find((p) => p.type === "timeZoneName")?.value;
   return part === "GMT" || !part ? "UTC+00:00" : part.replace("GMT", "UTC");

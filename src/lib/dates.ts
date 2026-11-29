@@ -8,10 +8,26 @@
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
+/*
+ * Creating an Intl.DateTimeFormat is expensive (it loads locale and time
+ * zone data); formatting with an existing one is cheap. Pages format
+ * thousands of dates, so formatters are created once and reused.
+ */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+export function dtf(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${locale}|${JSON.stringify(options)}`;
+  let f = formatters.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat(locale, options);
+    formatters.set(key, f);
+  }
+  return f;
+}
+
 /** Today's calendar date in the given IANA time zone, e.g. "2026-11-25". */
 export function todayInZone(timeZone: string, at = new Date()): string {
   // en-CA formats as YYYY-MM-DD.
-  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+  return dtf("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
 }
 
 /** True for a real calendar date written as YYYY-MM-DD (rejects 2026-02-30). */
@@ -35,7 +51,7 @@ export function dbToDateOnly(d: Date): string {
 
 /** Offset of a time zone from UTC at a given moment, in milliseconds. */
 function zoneOffsetMs(timeZone: string, at: Date): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
+  const parts = dtf("en-US", {
     timeZone,
     hourCycle: "h23",
     year: "numeric",
@@ -103,17 +119,17 @@ export function weekday(dateOnly: string): number {
 
 /** "November 2026" */
 export function monthLabel(month: string): string {
-  return new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(dateOnlyToDb(`${month}-01`));
+  return dtf("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(dateOnlyToDb(`${month}-01`));
 }
 
 /** "Wed, 25 Nov 2026" for a YYYY-MM-DD date. */
 export function dateOnlyLabel(dateOnly: string): string {
-  return new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(
+  return dtf("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(
     dateOnlyToDb(dateOnly),
   );
 }
 
 /** "14:05" in a time zone. */
 export function timeInZone(at: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone }).format(at);
+  return dtf("en-GB", { hour: "2-digit", minute: "2-digit", timeZone }).format(at);
 }

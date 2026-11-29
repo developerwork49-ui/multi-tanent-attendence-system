@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
 import { icons, type IconName } from "@/components/icons";
 import { buttonClass, type ButtonSize, type ButtonVariant } from "@/components/button-styles";
+import { dtf } from "@/lib/dates";
 
 /*
  * Shared building blocks: every screen uses these, so the whole product
@@ -373,11 +374,11 @@ export function Meter({ percent, tone, label }: { percent: number; tone: "ok" | 
 // ---------------------------------------------------------------------
 
 export function formatDate(d: Date, timeZone = "UTC"): string {
-  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone }).format(d);
+  return dtf("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone }).format(d);
 }
 
 export function formatDateTime(d: Date, timeZone = "UTC"): string {
-  return new Intl.DateTimeFormat("en-GB", {
+  return dtf("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",
