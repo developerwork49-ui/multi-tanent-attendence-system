@@ -15,6 +15,8 @@ export function json(data: unknown, status = 200): Response {
 /** The signed-in counter operator, or a ready 401/403 response. */
 export async function counterApi(req: Request): Promise<{ user: CounterContext } | { response: Response }> {
   if (req.method !== "GET") {
+    // A full sync batch is a few KB; refuse anything absurdly large before reading it.
+    if (Number(req.headers.get("content-length") ?? 0) > 256 * 1024) return { response: json({ ok: false, error: "Request too large." }, 413) };
     const h = await headers();
     const origin = h.get("origin");
     const host = h.get("x-forwarded-host") ?? h.get("host");

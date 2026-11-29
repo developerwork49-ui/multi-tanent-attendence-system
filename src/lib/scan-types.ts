@@ -1,3 +1,6 @@
+/** Counter logins may correct the register for this many past days (older: School Admin only). */
+export const COUNTER_EDIT_DAYS = 7;
+
 /** Result of marking a student present from a card scan or the counter (safe for the browser). */
 
 export type ScannedStudent = {

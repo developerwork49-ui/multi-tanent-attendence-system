@@ -2,7 +2,8 @@ import { counterDb } from "@/lib/db";
 import { counterApi, json } from "@/lib/counter-api";
 import { markArrival } from "@/lib/attendance-marking";
 import { insertAudit } from "@/lib/audit";
-import { dateOnlyToDb, isDateOnly, todayInZone } from "@/lib/dates";
+import { addDays, dateOnlyToDb, isDateOnly, todayInZone } from "@/lib/dates";
+import { COUNTER_EDIT_DAYS } from "@/lib/scan-types";
 import { tokenFromScan } from "@/lib/students";
 
 type Body =
@@ -14,7 +15,7 @@ type Body =
  * Counter actions:
  *   scan   - a card was scanned: mark present (attendance window applies)
  *   arrive - a student without a card, found by search: mark present (window applies)
- *   set    - correct one register cell: P, A or empty (any day up to today)
+ *   set    - correct one register cell: P, A or empty (the last COUNTER_EDIT_DAYS days)
  */
 export async function POST(req: Request) {
   const auth = await counterApi(req);
@@ -51,6 +52,9 @@ export async function POST(req: Request) {
     const status: "PRESENT" | "ABSENT" | null | undefined = body.status === "P" ? "PRESENT" : body.status === "A" ? "ABSENT" : body.status === null ? null : undefined;
     if (!sid || typeof body.date !== "string" || !isDateOnly(body.date) || status === undefined) return json({ ok: false, error: "Invalid request." }, 400);
     if (body.date > todayInZone(tz)) return json({ ok: false, error: "You can’t mark attendance for a future day." }, 400);
+    if (body.date < addDays(todayInZone(tz), -COUNTER_EDIT_DAYS)) {
+      return json({ ok: false, error: `The counter can correct the last ${COUNTER_EDIT_DAYS} days only. Ask the School Admin to change older days.` }, 403);
+    }
     const day = dateOnlyToDb(body.date);
     const out = await counterDb(user, async (tx) => {
       const s = await tx.student.findUnique({ where: { id: sid }, select: { id: true } });

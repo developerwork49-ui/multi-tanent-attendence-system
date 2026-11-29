@@ -18,12 +18,14 @@ import type { Tx } from "@/lib/db";
  */
 
 export type TableSize = { name: string; bytes: number; tableBytes: number; indexBytes: number; rows: number };
-export type DbMeasure = { databaseBytes: number; version: string; tables: TableSize[]; measuredAt: Date };
+/** How the RUNNING app connects: a limited role (good) or the tables' owner, who could switch Row-Level Security off. */
+export type DbRole = { name: string; ownsTables: boolean; bypassesRls: boolean };
+export type DbMeasure = { databaseBytes: number; version: string; tables: TableSize[]; measuredAt: Date; role: DbRole };
 
 const SAFE_NAME = /^[a-z_][a-z0-9_]*$/;
 
 export async function measureDatabase(tx: Tx): Promise<DbMeasure> {
-  const [[db], tables] = await Promise.all([
+  const [[db], tables, [role]] = await Promise.all([
     tx.$queryRaw<{ bytes: bigint; version: string }[]>`SELECT pg_database_size(current_database()) AS bytes, current_setting('server_version') AS version`,
     tx.$queryRaw<{ name: string; total: bigint; table_bytes: bigint; index_bytes: bigint; rows: bigint }[]>`
       SELECT c.relname AS name,
@@ -36,11 +38,16 @@ export async function measureDatabase(tx: Tx): Promise<DbMeasure> {
       LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
       WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
       ORDER BY pg_total_relation_size(c.oid) DESC`,
+    tx.$queryRaw<{ name: string; owns: boolean; bypass: boolean }[]>`
+      SELECT current_user AS name,
+             EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'students' AND pg_has_role(current_user, tableowner, 'USAGE')) AS owns,
+             (SELECT rolbypassrls OR rolsuper FROM pg_roles WHERE rolname = current_user) AS bypass`,
   ]);
   return {
     databaseBytes: Number(db.bytes),
     version: db.version,
     measuredAt: new Date(),
+    role: { name: role.name, ownsTables: role.owns, bypassesRls: role.bypass },
     tables: tables.map((t) => ({ name: t.name, bytes: Number(t.total), tableBytes: Number(t.table_bytes), indexBytes: Number(t.index_bytes), rows: Number(t.rows) })),
   };
 }

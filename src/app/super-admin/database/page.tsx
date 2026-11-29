@@ -71,6 +71,31 @@ async function Content() {
       </StatGrid>
 
       <Card>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3.5 text-sm">
+          <span className="font-medium text-zinc-950">App database role</span>
+          <code className="rounded bg-zinc-100 px-1.5 py-0.5 text-[13px] text-zinc-800">{m.role.name}</code>
+          {m.role.ownsTables || m.role.bypassesRls ? (
+            <>
+              <Badge tone="amber" dot>
+                Full rights
+              </Badge>
+              <span className="text-zinc-600">
+                The app connects as the owner of the tables, so a bug could switch the school-separation rules off. Switch it to the limited role (see
+                docs/deployment.md).
+              </span>
+            </>
+          ) : (
+            <>
+              <Badge tone="green" dot>
+                Limited
+              </Badge>
+              <span className="text-zinc-600">The app can only read and change rows; the school-separation rules always apply.</span>
+            </>
+          )}
+        </div>
+      </Card>
+
+      <Card>
         <CardHeader title={`Tables (${m.tables.length})`} description={`About ${rowsTotal.toLocaleString("en-US")} rows in total. Sizes include indexes and large values stored separately.`} />
         <div className="overflow-x-auto">
           <table className="w-full text-sm">

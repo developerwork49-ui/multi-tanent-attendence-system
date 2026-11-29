@@ -35,7 +35,8 @@ Forgot a password? `npm run reset-password` (asks for the email and a new hidden
 | `npm run typecheck` | TypeScript |
 | `npm run lint` | ESLint |
 | `npm run db:test` | Database safety rules and Row-Level Security (runs in a transaction that is rolled back) |
-| `npm run build && npm run test:e2e` | End-to-end tests against a production build on port 3123. Test data is marked and removed afterwards. |
+| `npm run build && npm run test:e2e` | End-to-end tests against a production build on port 3123. Test data is marked and removed afterwards. (CPU-heavy: on a small laptop, rely on the Vercel build instead.) |
+| `npm run load-test` | 500-student load test against a running app: see `docs/load-test.md`. Never against production. |
 
 ## Main areas
 
@@ -50,11 +51,16 @@ Forgot a password? `npm run reset-password` (asks for the email and a new hidden
 | `/super-admin` | Super Admin | Dashboard, "needs attention" list, recent activity |
 | `/super-admin/schools` | Super Admin | Create/edit schools, School Admins, subscription, payments |
 | `/super-admin/plans`, `/subscriptions`, `/payments`, `/storage` | Super Admin | Billing and storage overview |
+| `/super-admin/database` | Super Admin | Real PostgreSQL sizes per table, daily growth, plan limit and "full in N days", per-school size estimates, and which database role the app uses |
+| `/super-admin/demo` | Super Admin | Create a complete demo school (logins shown once) / remove all demo data |
 | `/super-admin/notifications` | Super Admin | Send messages to one school or all schools; see who read them |
 | `/super-admin/settings` | Super Admin | Platform name, support contact, upgrade message, default time zone |
 | `/school` | School Admin | Dashboard: present today, 7-day chart, storage, subscription |
 | `/school/scan` | School Admin | QR attendance: camera, or a USB/Bluetooth handheld scanner |
-| `/school/attendance` | School Admin | Monthly register, manual edits, CSV export |
+| `/school/attendance` | School Admin | Monthly register, manual edits, CSV export, today's closing status (close / reopen a day) |
+| `/school/counters` | School Admin | Counter logins (create, new password, disable) and counter computers (last contact, scans not sent yet, retire) |
+| `/school/teachers`, `/reports`, `/settings` | School Admin | Teachers, attendance reports, attendance schedule and school profile (classes have sections, students have GR No. and roll numbers) |
+| `/counter` | Counter login | Full-screen attendance counter: handheld scanner or webcam, search by GR No./roll/name, spreadsheet register. Works offline (installable). |
 | `/school/students`, `/classes`, `/import`, `/cards` | School Admin | Students, classes, Excel/CSV import, printable cards |
 | `/school/notifications` | School Admin | Messages from the platform (unread badge in the menu), account alerts, support contact |
 
@@ -71,8 +77,16 @@ Forgot a password? `npm run reset-password` (asks for the email and a new hidden
 - **Plan changes (upgrades/downgrades/renewals)** replace the subscription's limits; students, classes and attendance are never touched. A 1.5 GB plan gives 1.5 GB in total. One open request per school at a time.
 - **Payment instructions** (bank / wallet details) are set by the Super Admin under Settings → Payments.
 - Photos are resized in the browser and stored in the database (`student_photos`), so no extra file storage service is needed.
+- **Student limit**: a plan may limit the number of active students; adding or importing beyond it is refused, attendance never is.
+- **Attendance window** (School → Settings): scans count from the start time until end + grace (late arrivals stay Present, with their time). Only the window can refuse a scan; storage and subscription never do.
+- **Counter logins** (role `COUNTER`) belong to one school. They can mark attendance and correct the register for the last 7 days. They can never add or change students. A School Admin can create only counter logins, never other admins (enforced by the database).
+- **Offline counter**: every arrival is saved on the computer first (IndexedDB) with its own id and sent when there is internet. Sending it twice changes nothing. Device clocks are corrected, and the window is checked at the **arrival** time, so scans made in time still count when they arrive late. Scans older than 31 days are not applied.
+- **Closing a day** (absent marks): after the window closes, students without a mark become absent (`AUTO`), but only when attendance was taken that day and **every counter computer in use has sent all its scans**. Computers not seen for 7 days, or retired ones, don't count. The School Admin can close a day anyway or reopen it. A scan made inside the window always replaces an automatic absent. A manual absent made after the arrival stands.
+- **Demo data** (`is_demo`) is labelled and removable in one step. The audit log is append-only; the only exception is a demo school's own entries when it is removed.
+- **Database roles**: in production the app should connect with the limited role `attendance_runtime` (it can only read and change rows; Row-Level Security always applies). See `docs/deployment.md`.
 
 ## Not done yet
 
-- Deployment: Vercel, plus a separate non-owner database role for the running app (see the project notes).
+- Switching production to the limited database role: a one-time step in the Neon console and Vercel (`docs/deployment.md`).
+- `CRON_SECRET` in Vercel, to turn on the daily job (closing finished days, measuring the database).
 - Email delivery (Resend, once a sending domain exists). Until then every email is kept in the outbox at `/super-admin/emails`. Set `APP_URL` (e.g. `https://your-domain.com`) so links inside emails point to the right address.

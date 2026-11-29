@@ -1,9 +1,9 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { daysOfMonth, dtf, monthLabel, shiftMonth, todayInZone, weekday } from "@/lib/dates";
+import { addDays, daysOfMonth, dtf, monthLabel, shiftMonth, todayInZone, weekday } from "@/lib/dates";
 import { windowState, type Schedule, type WindowState } from "@/lib/attendance-window";
-import type { ScanResult, ScannedStudent } from "@/lib/scan-types";
+import { COUNTER_EDIT_DAYS, type ScanResult, type ScannedStudent } from "@/lib/scan-types";
 import { tokenFromScan } from "@/lib/qr-format";
 import {
   deviceId,
@@ -700,7 +700,7 @@ export function CounterApp() {
             </div>
             <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find in register: name, GR No., roll" className={`${inputBase} w-64`} />
             <span className="text-sm text-zinc-500">{rows.length} students</span>
-            <label className={`ml-auto flex items-center gap-2 text-sm ${online ? "text-zinc-700" : "text-zinc-400"}`} title={online ? undefined : "Corrections need an internet connection"}>
+            <label className={`ml-auto flex items-center gap-2 text-sm ${online ? "text-zinc-700" : "text-zinc-400"}`} title={online ? `Corrections: the last ${COUNTER_EDIT_DAYS} days` : "Corrections need an internet connection"}>
               <input type="checkbox" checked={edit && online} disabled={!online} onChange={(e) => setEdit(e.target.checked)} className={checkClass} />
               Edit marks
             </label>
@@ -784,7 +784,7 @@ const RegisterTable = memo(function RegisterTable({
                 {days.map((d) => {
                   const day = Number(d.slice(8));
                   const v = row?.get(day);
-                  const future = d > today;
+                  const locked = d > today || d < addDays(today, -COUNTER_EDIT_DAYS);
                   const weekend = weekday(d) === 0 || weekday(d) === 6;
                   const bg = v?.m === "A" ? "bg-red-50" : d === today ? "bg-zinc-50" : weekend ? "bg-sticky-weekend" : "";
                   const title = v ? `${v.m === "P" ? "Present" : v.auto ? "Absent (not scanned)" : "Absent"}${v.t && !v.auto ? ` · ${v.t}` : ""}${v.pending ? " · saved on this computer, not sent yet" : ""}` : undefined;
@@ -797,7 +797,7 @@ const RegisterTable = memo(function RegisterTable({
                   );
                   return (
                     <td key={d} className={`h-9 border-b border-r border-zinc-100 p-0 text-center ${bg}`}>
-                      {edit && !future && !v?.pending ? (
+                      {edit && !locked && !v?.pending ? (
                         <button type="button" onClick={() => onCycle(s, d)} className="flex h-full w-full items-center justify-center hover:bg-zinc-100" aria-label={`${s.name}, ${d}: ${v ? v.m : "no record"}. Change.`}>
                           {content}
                         </button>

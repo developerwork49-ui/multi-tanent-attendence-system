@@ -102,6 +102,9 @@ test("Counter Portal (Phase 19)", async (t) => {
     const foreign = await set("P", yesterday, theirs.id);
     assert.equal(foreign.status, 404);
     assert.equal((await set("P", "2026-13-40")).status, 400);
+    const old = await set("P", addDays(today, -10));
+    assert.equal(old.status, 403, "older days are for the School Admin");
+    assert.match(old.data?.error ?? "", /last 7 days/);
     const audit = await sys((tx) => tx.auditLog.count({ where: { schoolId: school.id, action: "attendance.update", entityId: `${s.id}:${yesterday}` } }));
     assert.equal(audit, 3);
 
