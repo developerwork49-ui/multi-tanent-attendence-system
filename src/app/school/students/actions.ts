@@ -258,7 +258,7 @@ export async function regenerateQr(_prev: FormState, formData: FormData): Promis
   });
   if (!ok) return { error: "Student not found." };
   refresh();
-  return { ok: true, message: "New QR code issued. Print a new card — the old one no longer works." };
+  return { ok: true, message: "New QR code issued. The old card no longer works; the student prints a new card on the student card page." };
 }
 
 // ---------------------------------------------------------------------

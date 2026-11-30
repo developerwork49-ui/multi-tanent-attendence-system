@@ -103,3 +103,8 @@ Share the link `https://<your-domain>/student-card` with students. It has
 no menu and no links into the app. A student enters their CNIC / B-Form
 number and date of birth (both must be saved for them by the school) and
 adds a photo, which stays in their browser and is never uploaded.
+This page is the only place student ID cards are made: the School Admin
+panel has no card pages. "Print card" gives two full-bleed card-sized
+pages (54 × 85.6 mm) for a card printer, a print shop or a PDF; "Print on
+A4 sheet" is for a normal printer (cut along the rounded dashed lines).
+Print at 100% scale ("Actual size").

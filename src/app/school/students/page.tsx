@@ -21,9 +21,14 @@ export default function StudentsPage({ searchParams }: PageProps<"/school/studen
     <>
       <PageHeader
         title="Students"
+        description={
+          <>
+            Students make and print their own ID card on the{" "}
+            <a href="/student-card" target="_blank" rel="noopener" className="font-medium text-zinc-700 underline decoration-zinc-300 underline-offset-4 hover:text-zinc-950">student card page</a> with their CNIC / B-Form number and date of birth.
+          </>
+        }
         actions={
           <>
-            <ButtonLink href="/school/cards" variant="secondary">Print cards</ButtonLink>
             <ButtonLink href="/school/import" variant="secondary">Import from Excel</ButtonLink>
             <ButtonLink href="/school/students/new">+ Add student</ButtonLink>
           </>
@@ -125,7 +130,6 @@ async function List({ searchParams }: { searchParams: PageProps<"/school/student
                   <th scope="col" className={th}>Roll</th>
                   <th scope="col" className={th}>Class</th>
                   <th scope="col" className={th}>Status</th>
-                  <th scope="col" className={th}><span className="sr-only">Card</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
@@ -141,9 +145,6 @@ async function List({ searchParams }: { searchParams: PageProps<"/school/student
                     <td className={`${td} tabular-nums text-zinc-500`}>{s.rollNo ?? "—"}</td>
                     <td className={`${td} text-zinc-600`}>{s.classGroup?.name ?? "—"}</td>
                     <td className={td}>{s.status === "ACTIVE" ? <Badge tone="green" dot>Active</Badge> : <Badge dot>Inactive</Badge>}</td>
-                    <td className={`${td} text-right`}>
-                      <Link href={`/school/students/${s.id}/card`} className="text-sm font-medium text-zinc-600 transition-colors hover:text-zinc-950">Card</Link>
-                    </td>
                   </tr>
                 ))}
               </tbody>

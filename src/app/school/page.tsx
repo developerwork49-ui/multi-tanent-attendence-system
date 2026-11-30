@@ -139,7 +139,7 @@ async function Dashboard() {
             <Card>
               <CardHeader title="Storage" />
               <div className="p-5">
-                {d.storage.quota.limit === null ? <p className="text-sm text-zinc-500">No storage plan yet.</p> : <StorageMeter status={d.storage} />}
+                {d.storage.quota.limit === null ? <p className="text-sm text-zinc-500">No storage plan yet.</p> : <StorageMeter status={d.storage} compact />}
               </div>
             </Card>
             <Card className="flex-1">

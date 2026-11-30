@@ -10,9 +10,14 @@ import { drawBack, drawFront, H, SCALE, W } from "./draw-card";
  * from the school's records (read-only). The photo is chosen on this
  * device and drawn into the card here in the browser: it is NEVER uploaded
  * or saved anywhere. The card is portrait and double-sided. Printing gives
- * either two card-sized pages (front, then back; 54 x 85.6 mm) or both
- * sides on one A4 sheet at true size, to cut out.
+ * either two card-sized pages (front, then back; 54 x 85.6 mm, full-bleed
+ * for a card printer or a PDF) or both sides on one A4 sheet at true size
+ * with rounded cut lines, to cut out. Both print layouts use zero page
+ * margins, so the browser cannot add its date / address header on top.
  */
+
+/** CR80 card corner radius (on screen and on the A4 cut-out). */
+const CORNER = "3.18mm";
 
 const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
 
@@ -103,8 +108,13 @@ export function CardMaker() {
   return (
     <>
       <style>
-        {`${printMode === "card" ? "@page { size: 54mm 85.6mm; margin: 0; }" : "@page { size: A4 portrait; margin: 15mm; }"}
-        @media print { html, body, main { margin: 0 !important; padding: 0 !important; background: #fff !important; min-height: 0 !important; } }`}
+        {`@page { size: ${printMode === "card" ? "54mm 85.6mm" : "A4 portrait"}; margin: 0; }
+        @media print {
+          html, body, main { display: block !important; margin: 0 !important; padding: 0 !important; background: #fff !important; min-height: 0 !important; height: auto !important; }
+          .card-page { width: 54mm; height: 85.6mm; overflow: hidden; break-after: page; break-inside: avoid; }
+          .card-page:last-child { break-after: auto; }
+          .card-page img, .card-sheet img { display: block; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        }`}
       </style>
       <div className="mx-auto w-full max-w-3xl px-4 py-10 print:hidden sm:py-14">
         <h1 className="text-2xl font-semibold tracking-tight text-zinc-950">Make your student ID card</h1>
@@ -214,7 +224,13 @@ export function CardMaker() {
                   ] as const
                 ).map(([side, ref]) => (
                   <figure key={side} className="text-center">
-                    <canvas ref={ref} width={W * SCALE} height={H * SCALE} className="mx-auto block h-auto w-full max-w-[300px] rounded-[14px] shadow-sm" aria-label={`Student ID card, ${side.toLowerCase()}`} />
+                    <canvas
+                      ref={ref}
+                      width={W * SCALE}
+                      height={H * SCALE}
+                      className="mx-auto block h-auto w-full max-w-[300px] rounded-[18px] shadow-sm ring-1 ring-zinc-200"
+                      aria-label={`Student ID card, ${side.toLowerCase()}`}
+                    />
                     <figcaption className="mt-2 text-xs font-medium uppercase tracking-wide text-zinc-500">{side}</figcaption>
                   </figure>
                 ))}
@@ -239,8 +255,8 @@ export function CardMaker() {
               </div>
               <p className="mx-auto mt-3 max-w-lg text-center text-xs text-zinc-500">
                 <strong className="font-medium text-zinc-700">Print card</strong>: two pages at real ID-card size (54 × 85.6 mm), front then back, for a card
-                printer or double-sided printing; choose &quot;Save as PDF&quot; to get a PDF. <strong className="font-medium text-zinc-700">Print on A4 sheet</strong>: both
-                sides on one page at true size, to cut out and stick back to back. Keep the scale at 100%.
+                printer or a print shop; choose &quot;Save as PDF&quot; to get a PDF. <strong className="font-medium text-zinc-700">Print on A4 sheet</strong>: for a normal
+                printer, both sides on one page at true size, to cut out and stick back to back. Keep the scale at 100% (&quot;Actual size&quot;).
               </p>
             </div>
           </div>
@@ -252,23 +268,29 @@ export function CardMaker() {
         <div className="hidden print:block">
           {printMode === "card" ? (
             [front, back].map((src, i) => (
-              <div key={i} style={{ width: "54mm", height: "85.6mm", overflow: "hidden", breakAfter: i === 0 ? "page" : "auto" }}>
+              <div key={i} className="card-page">
                 {/* eslint-disable-next-line @next/next/no-img-element -- a local, generated image */}
-                <img src={src} alt={i === 0 ? "Student ID card, front" : "Student ID card, back"} style={{ display: "block", width: "100%", height: "100%" }} />
+                <img src={src} alt={i === 0 ? "Student ID card, front" : "Student ID card, back"} style={{ width: "54mm", height: "85.6mm" }} />
               </div>
             ))
           ) : (
-            <div>
-              <div style={{ display: "flex", gap: "10mm" }}>
+            <div className="card-sheet" style={{ padding: "15mm" }}>
+              <div style={{ display: "flex", gap: "12mm" }}>
                 {[front, back].map((src, i) => (
-                  <figure key={i} style={{ margin: 0 }}>
+                  <figure key={i} style={{ margin: 0, breakInside: "avoid" }}>
                     {/* eslint-disable-next-line @next/next/no-img-element -- a local, generated image */}
-                    <img src={src} alt={i === 0 ? "Front" : "Back"} style={{ display: "block", width: "54mm", height: "85.6mm", outline: "0.25mm dashed #9ca3af", outlineOffset: "1mm" }} />
+                    <img
+                      src={src}
+                      alt={i === 0 ? "Front" : "Back"}
+                      style={{ width: "54mm", height: "85.6mm", borderRadius: CORNER, outline: "0.25mm dashed #9ca3af", outlineOffset: "0.8mm" }}
+                    />
                     <figcaption style={{ marginTop: "3mm", font: "9pt sans-serif", color: "#6b7280" }}>{i === 0 ? "Front" : "Back"}</figcaption>
                   </figure>
                 ))}
               </div>
-              <p style={{ marginTop: "6mm", font: "9pt sans-serif", color: "#6b7280" }}>Cut along the dashed lines and stick the two sides back to back.</p>
+              <p style={{ marginTop: "6mm", font: "9pt sans-serif", color: "#6b7280" }}>
+                Printed at 100% scale, each side is exactly 54 × 85.6 mm. Cut along the dashed lines and stick the two sides back to back.
+              </p>
             </div>
           )}
         </div>

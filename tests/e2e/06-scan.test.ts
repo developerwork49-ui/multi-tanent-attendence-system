@@ -40,15 +40,17 @@ test("QR cards and scanning (Phases 8 + 9)", async (t) => {
     assert.equal(tokenFromScan("https://example.com"), null);
   });
 
-  await t.test("card pages show the QR but never the token as text", async () => {
+  await t.test("School Admins no longer make cards (only the public /student-card page does)", async () => {
     const s = await student(school.id);
-    const card = await a.get(`/school/students/${s.id}/card`);
-    assert.equal(card.status, 200);
-    assert.match(card.html, /<svg/);
-    assert.match(card.text, new RegExp(s.fullName));
-    assert.ok(!card.html.includes(s.qrToken), "token not leaked in page");
-    const sheet = await a.get("/school/cards");
-    assert.match(sheet.text, new RegExp(s.fullName));
+    assert.equal((await a.get(`/school/students/${s.id}/card`)).status, 404);
+    assert.equal((await a.get("/school/cards")).status, 404);
+    const list = await a.get("/school/students");
+    assert.ok(!list.html.includes("/school/cards"), "no Print cards button");
+    assert.match(list.html, /href="\/student-card"/);
+    const detail = await a.get(`/school/students/${s.id}`);
+    assert.equal(detail.status, 200);
+    assert.ok(!detail.html.includes(`/school/students/${s.id}/card`), "no card link");
+    assert.ok(!detail.html.includes(s.qrToken), "token not leaked in page");
   });
 
   await t.test("scan: present, then already marked; school-local date", async () => {

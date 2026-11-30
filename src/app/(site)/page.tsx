@@ -11,7 +11,7 @@ const FEATURES: [string, string][] = [
   ["Card and QR attendance", "Students scan their ID card at the counter using a webcam or a handheld barcode scanner. Attendance is marked in a second."],
   ["Digital attendance register", "A monthly register for every class with P and A marks, daily totals and one-click export, just like the paper one."],
   ["Student records", "Add students one by one or import hundreds at once from an Excel file. Admission numbers keep every record unique."],
-  ["Printable ID cards", "Print QR student cards on A4 sheets, ready to cut. A lost card can be replaced in one click."],
+  ["Self-service ID cards", "Students make and print their own double-sided QR ID card with their CNIC and date of birth. A lost card can be replaced in one click."],
   ["Separate, private data", "Every school's records are kept apart and protected by the database itself, not just by the app."],
   ["Clear plans and limits", "See exactly how much storage and how many students your plan includes, and upgrade when your school grows."],
 ];

@@ -13,7 +13,7 @@ import Link from "next/link";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { StudentPhoto } from "@/components/student-photo";
 import { ActionButton } from "@/components/action-button";
-import { Alert, Badge, ButtonLink, Card, CardHeader, Crumbs, PageHeader, formatDate } from "@/components/ui";
+import { Alert, Badge, Card, CardHeader, Crumbs, PageHeader, formatDate } from "@/components/ui";
 import { StudentForm } from "../_components/student-form";
 import { PhotoUploader } from "../_components/photo-uploader";
 import { deleteStudent, regenerateQr, removePhoto, setStudentStatus } from "../actions";
@@ -70,13 +70,12 @@ async function Content({ params, searchParams }: PageProps<"/school/students/[id
         actions={
           <>
             {s.status === "ACTIVE" ? <Badge tone="green" dot>Active</Badge> : <Badge dot>Inactive</Badge>}
-            <ButtonLink href={`/school/students/${s.id}/card`} variant="secondary">View card</ButtonLink>
           </>
         }
       />
       {created && (
         <div className="mb-4">
-          <Alert tone="success">Student added. You can add a photo and print their card now.</Alert>
+          <Alert tone="success">Student added. They can now make their ID card on the student card page with their CNIC / B-Form number and date of birth.</Alert>
         </div>
       )}
       {s.status === "INACTIVE" && (
@@ -181,11 +180,13 @@ async function Content({ params, searchParams }: PageProps<"/school/students/[id
           </Card>
 
           <Card>
-            <CardHeader title="QR card" />
+            <CardHeader title="Attendance QR code" />
             <div className="space-y-3 p-5 text-sm text-zinc-600">
-              <p>Issued {formatDate(s.qrIssuedAt, tz)}. If a card is lost, issue a new code: the old card stops working at once.</p>
+              <p>
+                Issued {formatDate(s.qrIssuedAt, tz)}. If a card is lost, issue a new code: the old card stops working at once, and the student prints a new card on
+                the student card page.
+              </p>
               <div className="flex flex-wrap gap-2">
-                <ButtonLink href={`/school/students/${s.id}/card`} variant="secondary">Print card</ButtonLink>
                 <ActionButton action={regenerateQr} fields={{ studentId: s.id }} label="Issue new QR code" confirm="Old card will stop working." />
               </div>
             </div>

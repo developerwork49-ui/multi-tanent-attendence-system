@@ -50,7 +50,7 @@ export function UpgradeForm({ plans }: { plans: PlanOption[] }) {
         <Button type="submit" disabled={pending || chosen === null}>
           {pending ? "Sending…" : plan?.current ? "Request renewal" : "Request plan change"}
         </Button>
-        <span className="text-xs text-zinc-500">Nothing changes until the request is approved and paid. Your data is never deleted.</span>
+        <span className="text-xs text-zinc-500">Nothing changes until the request is approved and paid. The new plan then starts that day. Your data is never deleted.</span>
       </div>
     </form>
   );

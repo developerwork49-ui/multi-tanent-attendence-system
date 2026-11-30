@@ -5,7 +5,7 @@ import type { Tx } from "@/lib/db";
 import { hashPassword } from "@/lib/auth/password";
 import { insertAudit } from "@/lib/audit";
 import { PAYMENT_METHOD_LABEL, isCurrent } from "@/lib/billing";
-import { dateOnlyToDb, todayInZone } from "@/lib/dates";
+import { dateOnlyToDb } from "@/lib/dates";
 import { formatPrice, periodWord, storageLabel, studentLimitLabel } from "@/lib/plans";
 import { requestRef } from "@/lib/requests";
 import { startSubscription } from "@/lib/subscriptions";
@@ -189,8 +189,9 @@ export async function activateUpgrade(
   const school = await tx.school.findUnique({ where: { id: r.schoolId }, select: { id: true, timezone: true, status: true, storageQuotaOverrideBytes: true } });
   if (!school) throw new WorkflowError("School not found.");
 
-  // Renewal = the same plan the school is on now. Renewed early, the new
-  // period is added after the current end date, so no paid days are lost.
+  // Renewal = the same plan the school is on now (only changes the wording).
+  // Either way the old subscription ends now and the new one runs from now
+  // for one billing period: no days or dates are carried over.
   const current = (
     await tx.subscription.findMany({
       where: { schoolId: school.id, status: { in: ["ACTIVE", "TRIAL"] } },
@@ -205,7 +206,6 @@ export async function activateUpgrade(
     priceMinor: r.amountDueMinor,
     currency: r.currency,
     notes: `${renewal ? "Renewal" : "Plan change"} from ${requestRef(r.id)}`,
-    extendFrom: renewal && current ? todayInZone(school.timezone, current.endsAt) : null,
   });
   if (opts.removeCustomQuota && school.storageQuotaOverrideBytes !== null) {
     await tx.school.update({ where: { id: school.id }, data: { storageQuotaOverrideBytes: null } });
@@ -229,8 +229,8 @@ export async function activateUpgrade(
     opts.actorId,
     renewal ? `Your ${plan.name} subscription is renewed` : `Your plan is now ${plan.name}`,
     renewal
-      ? `Your renewal (${requestRef(r.id)}) is complete. Your subscription now runs until ${endsOn}. Attendance and adding students work as normal.`
-      : `Your plan change (${requestRef(r.id)}) is complete. New limits: ${storageLabel(plan.storageLimitBytes)}, ${studentLimitLabel(plan.studentLimit).toLowerCase()}. All your existing data is unchanged.`,
+      ? `Your renewal (${requestRef(r.id)}) is complete. Your new period runs from today until ${endsOn}. Attendance and adding students work as normal.`
+      : `Your plan change (${requestRef(r.id)}) is complete. It runs from today until ${endsOn}. New limits: ${storageLabel(plan.storageLimitBytes)}, ${studentLimitLabel(plan.studentLimit).toLowerCase()}. All your existing data is unchanged.`,
   );
 
   return { subscription, endsOn, plan };

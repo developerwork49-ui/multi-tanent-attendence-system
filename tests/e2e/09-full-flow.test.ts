@@ -37,10 +37,10 @@ test("full flow: new school -> plan -> import -> cards -> scan -> register", asy
   const done = await admin.action<{ data: ImportReport }>("/school/import", "importStudents", [undefined, new Form({ file, intent: "commit", mode: "skip", createClasses: "on", lastModified: "1" })]);
   assert.equal(done.result.data.stage, "done");
 
-  // 3. Cards can be printed for the class.
-  const cards = await admin.get("/school/cards");
-  assert.match(cards.text, /Hina Malik/);
-  assert.equal((cards.html.match(/<svg/g) ?? []).length >= 3, true);
+  // 3. Students make their own cards on the public /student-card page (the School Admin only manages the data).
+  const list = await admin.get("/school/students");
+  assert.match(list.text, /Hina Malik/);
+  assert.match(list.html, /href="\/student-card"/);
 
   // 4. Attendance is taken by scanning a card.
   const hina = await sys((tx) => tx.student.findFirstOrThrow({ where: { schoolId: school.id, studentCode: "2001" } }));

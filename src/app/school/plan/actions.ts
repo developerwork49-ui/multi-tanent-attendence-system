@@ -35,8 +35,8 @@ export async function requestUpgrade(_prev: FormState, formData: FormData): Prom
  * "Renew subscription": asks the platform to renew the school's current
  * (or, once expired, its most recent) plan. Same flow as a plan change:
  * the Super Admin approves, the school pays, the Super Admin verifies the
- * payment, and the subscription is extended by one billing period (from
- * the current end date when renewing early).
+ * payment, and a new billing period starts that day (the old end date is
+ * not kept; see startSubscription).
  */
 export async function requestRenewal(): Promise<FormState> {
   const user = await requireSchoolAdmin();

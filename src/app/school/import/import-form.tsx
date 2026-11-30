@@ -71,7 +71,6 @@ export function ImportForm() {
         </Alert>
         <div className="flex flex-wrap gap-2">
           <ButtonLink href="/school/students">View students</ButtonLink>
-          <ButtonLink href="/school/cards" variant="secondary">Print QR cards</ButtonLink>
           <Button type="button" variant="secondary" onClick={() => window.location.reload()}>
             Import another file
           </Button>

@@ -9,7 +9,6 @@ export const SCHOOL_NAV: NavItem[] = [
   { href: "/school/students", label: "Students", icon: "students" },
   { href: "/school/classes", label: "Classes", icon: "classes" },
   { href: "/school/import", label: "Import", icon: "import" },
-  { href: "/school/data", label: "Data", icon: "storage" },
   { href: "/school/plan", label: "My plan", icon: "plans" },
   { href: "/school/notifications", label: "Notifications", icon: "bell" },
   { href: "/school/counters", label: "Counter logins", icon: "scan" },

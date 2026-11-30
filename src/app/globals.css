@@ -54,7 +54,7 @@ h3 {
   color: #fff;
 }
 
-/* ---------- Printing (student cards, register) ---------- */
+/* ---------- Printing (register, reports) ---------- */
 @media print {
   @page {
     size: A4;
@@ -63,9 +63,6 @@ h3 {
   body {
     background: #fff;
     color: #000;
-  }
-  .student-card {
-    break-inside: avoid;
   }
 }
 

@@ -110,13 +110,6 @@ export const icons = {
       <path d="M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" />
     </Icon>
   ),
-  cards: (p: P) => (
-    <Icon {...p}>
-      <rect x="2.5" y="5" width="19" height="14" rx="2" />
-      <circle cx="8.5" cy="11" r="2" />
-      <path d="M5.5 16a3 3 0 0 1 6 0M14 10h4M14 13.5h4" />
-    </Icon>
-  ),
   info: (p: P) => (
     <Icon {...p}>
       <circle cx="12" cy="12" r="9" />

@@ -4,8 +4,17 @@ import QRCode from "qrcode";
  * Draws the double-sided student ID card (portrait) on canvases, in the
  * browser. Pure drawing: no network, so the photo never leaves the device.
  *
- * Size: ID-1 card upright, 54 x 85.6 mm. Drawn in 638 x 1012 units
+ * Size: ID-1 / CR80 card upright, 54 x 85.6 mm. Drawn in 638 x 1012 units
  * (300 dpi) at 2x = 600 dpi, so text and the QR code print sharply.
+ *
+ * Print-ready: the image is FULL-BLEED (square corners, colours to the
+ * edge, no hairline border), because card printers and cutters are never
+ * exactly on the line: a border drawn at the edge would print unevenly and
+ * rounded corners would leave white slivers. The rounded look on screen
+ * and the cut line on the A4 sheet come from the page, not the image.
+ * All text stays inside a safe area (>= 3.4 mm from every edge), and
+ * every block is laid out from the text it actually holds, so long names,
+ * classes or school names wrap instead of overlapping or being cut off.
  */
 
 /** What is printed on the card (front and back). */
@@ -24,12 +33,15 @@ export const W = 638;
 export const H = 1012;
 export const SCALE = 2;
 
+/** Distance (units) between the card edge and any text: 40 units = 3.4 mm. */
+const SAFE = 40;
+
 const NAVY = "#1e3a8a";
 const BLUE = "#2563eb";
 const INK = "#0f172a";
 const BODY = "#334155";
 const MUTED = "#64748b";
-const LINE = "#cbd5e1";
+const RULE = "#e2e8f0";
 
 export const BACK_NOTE = "Please colour print of this ID Card. Attestation is mandatory. Bring CNIC and last qualification certificate.";
 
@@ -41,7 +53,8 @@ function setup(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
   canvas.width = W * SCALE;
   canvas.height = H * SCALE;
   ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
-  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, W, H);
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
   return ctx;
@@ -57,36 +70,9 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
-/** White card with rounded corners; everything after this is clipped to it. */
-function cardBody(ctx: CanvasRenderingContext2D) {
-  roundRect(ctx, 1, 1, W - 2, H - 2, 28);
-  ctx.fillStyle = "#ffffff";
-  ctx.fill();
-  ctx.save();
-  ctx.clip();
-}
+const font = (weight: number, size: number, family: string) => `${weight} ${size}px ${family}`;
 
-function cardBorder(ctx: CanvasRenderingContext2D) {
-  ctx.restore();
-  roundRect(ctx, 1, 1, W - 2, H - 2, 28);
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = LINE;
-  ctx.stroke();
-}
-
-/** Largest font size (down to `min`) at which the text fits; shortens with … if it never does. */
-function fit(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, start: number, min: number, weight: number, family: string): string {
-  for (let size = start; size > min; size -= 2) {
-    ctx.font = `${weight} ${size}px ${family}`;
-    if (ctx.measureText(text).width <= maxWidth) return text;
-  }
-  ctx.font = `${weight} ${min}px ${family}`;
-  let t = text;
-  while (t.length > 1 && ctx.measureText(`${t}…`).width > maxWidth) t = t.slice(0, -1);
-  return t === text ? t : `${t.trimEnd()}…`;
-}
-
-/** Splits text into at most `maxLines` lines of `maxWidth` (current font); the last line is shortened with … if needed. */
+/** Splits text into lines of `maxWidth` (current font); with `maxLines`, the last line is shortened with … if needed. */
 function wrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] {
   const words = text.split(/\s+/).filter(Boolean);
   const lines: string[] = [];
@@ -100,6 +86,10 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, max
     }
   }
   if (line) lines.push(line);
+  // A single word wider than the line (a very long code): cut it to fit.
+  for (let i = 0; i < lines.length; i++) {
+    while (lines[i].length > 1 && ctx.measureText(lines[i]).width > maxWidth) lines[i] = lines[i].slice(0, -1);
+  }
   if (lines.length <= maxLines) return lines;
   const kept = lines.slice(0, maxLines);
   let last = `${kept[maxLines - 1]} ${lines.slice(maxLines).join(" ")}`;
@@ -108,16 +98,32 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, max
   return kept;
 }
 
-/** A title that may take two lines: tries large sizes first, wrapping when needed. */
-function title(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, sizes: number[], weight: number, family: string): { lines: string[]; size: number } {
+/**
+ * The largest size (from `sizes`) at which the text fits in one line, or
+ * else in at most `maxLines` lines without being shortened. Only at the
+ * smallest size is the last line shortened with … (extreme input only).
+ */
+function fitLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  sizes: number[],
+  maxLines: number,
+  weight: number,
+  family: string,
+): { lines: string[]; size: number } {
   for (const size of sizes) {
-    ctx.font = `${weight} ${size}px ${family}`;
-    const lines = wrap(ctx, text, maxWidth, 2);
-    if (lines.length === 1 || (lines.length === 2 && !lines[1].endsWith("…"))) return { lines, size };
+    ctx.font = font(weight, size, family);
+    if (ctx.measureText(text).width <= maxWidth) return { lines: [text], size };
+  }
+  for (const size of sizes) {
+    ctx.font = font(weight, size, family);
+    const lines = wrap(ctx, text, maxWidth, maxLines);
+    if (!lines[lines.length - 1].endsWith("…")) return { lines, size };
   }
   const size = sizes[sizes.length - 1];
-  ctx.font = `${weight} ${size}px ${family}`;
-  return { lines: wrap(ctx, text, maxWidth, 2), size };
+  ctx.font = font(weight, size, family);
+  return { lines: wrap(ctx, text, maxWidth, maxLines), size };
 }
 
 function spaced(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, px: number) {
@@ -146,7 +152,7 @@ function drawQr(ctx: CanvasRenderingContext2D, text: string, x: number, y: numbe
 
 /* ---------------------------------------------------------------- front */
 
-/** Curved header: a blue accent edge under a navy band. */
+/** Curved header: a blue accent edge under a navy band (to the card edges). */
 function topCurve(ctx: CanvasRenderingContext2D) {
   ctx.fillStyle = BLUE;
   ctx.beginPath();
@@ -166,7 +172,7 @@ function topCurve(ctx: CanvasRenderingContext2D) {
   ctx.fill();
 }
 
-/** Matching curved band at the bottom. */
+/** Matching curved band at the bottom. Its highest point is about H - 120. */
 function bottomCurve(ctx: CanvasRenderingContext2D) {
   ctx.fillStyle = BLUE;
   ctx.beginPath();
@@ -186,32 +192,59 @@ function bottomCurve(ctx: CanvasRenderingContext2D) {
   ctx.fill();
 }
 
+type Line = { text: string; size: number; weight: number; color: string; label?: string };
+
+/**
+ * "Class:  Pre-Engineering" as centred line(s): the label stays on the
+ * first line and a long value wraps onto a second line.
+ */
+function detailLines(ctx: CanvasRenderingContext2D, label: string, value: string, maxWidth: number, sizes: number[], family: string): Line[] {
+  const room = (size: number) => {
+    ctx.font = font(600, size - 2, family);
+    const lw = ctx.measureText(`${label}  `).width;
+    ctx.font = font(700, size, family);
+    return maxWidth - lw;
+  };
+  const out = (lines: string[], size: number): Line[] => lines.map((text, j) => ({ text, size, weight: 700, color: BODY, ...(j === 0 && { label }) }));
+  // One line if any size allows it, else two lines, shortened only as a last resort.
+  for (const size of sizes) {
+    const w = room(size);
+    if (ctx.measureText(value).width <= w) return out([value], size);
+  }
+  for (const size of sizes) {
+    const lines = wrap(ctx, value, room(size), 2);
+    if (!lines[lines.length - 1].endsWith("…")) return out(lines, size);
+  }
+  const size = sizes[sizes.length - 1];
+  return out(wrap(ctx, value, room(size), 2), size);
+}
+
 export function drawFront(canvas: HTMLCanvasElement, card: CardFace, photo: HTMLImageElement | null, family: string) {
   const ctx = setup(canvas);
   if (!ctx) return;
-  cardBody(ctx);
   topCurve(ctx);
 
   // School name (one or two lines) and the card title, on the navy band.
   ctx.textAlign = "center";
   ctx.fillStyle = "#ffffff";
-  const school = title(ctx, card.schoolName, W - 80, [36, 32, 28, 24], 700, family);
+  const school = fitLines(ctx, card.schoolName, W - 2 * SAFE, [36, 32, 28, 26, 24], 2, 700, family);
+  ctx.font = font(700, school.size, family);
   const lineH = school.size * 1.18;
-  const top = school.lines.length === 1 ? 82 : 66;
+  const top = school.lines.length === 1 ? 84 : 66;
   school.lines.forEach((l, i) => ctx.fillText(l, W / 2, top + i * lineH));
-  ctx.font = `600 18px ${family}`;
+  ctx.font = font(600, 18, family);
   ctx.fillStyle = "#bfdbfe";
   spaced(ctx, "STUDENT IDENTITY CARD", W / 2, top + (school.lines.length - 1) * lineH + 44, 3);
 
   // Large photo, centred (cover-cropped into a rounded frame).
-  const pw = 300;
-  const ph = 360;
+  const pw = 296;
+  const ph = 352;
   const px = (W - pw) / 2;
   const py = 262;
   ctx.save();
   roundRect(ctx, px, py, pw, ph, 22);
   ctx.clip();
-  if (photo) {
+  if (photo && photo.naturalWidth > 0 && photo.naturalHeight > 0) {
     const scale = Math.max(pw / photo.naturalWidth, ph / photo.naturalHeight);
     const sw = pw / scale;
     const sh = ph / scale;
@@ -219,7 +252,7 @@ export function drawFront(canvas: HTMLCanvasElement, card: CardFace, photo: HTML
   } else {
     ctx.fillStyle = "#f1f5f9";
     ctx.fillRect(px, py, pw, ph);
-    ctx.font = `600 18px ${family}`;
+    ctx.font = font(600, 18, family);
     ctx.fillStyle = "#94a3b8";
     spaced(ctx, "PHOTO", W / 2, py + ph / 2 + 6, 3);
   }
@@ -229,36 +262,52 @@ export function drawFront(canvas: HTMLCanvasElement, card: CardFace, photo: HTML
   ctx.strokeStyle = NAVY;
   ctx.stroke();
 
-  // Name, class, roll no.
-  ctx.fillStyle = INK;
-  const name = title(ctx, card.fullName, W - 80, [40, 36, 32, 28], 800, family);
-  const nameTop = 700;
-  name.lines.forEach((l, i) => ctx.fillText(l, W / 2, nameTop + i * name.size * 1.15));
-  const below = nameTop + (name.lines.length - 1) * name.size * 1.15;
-  /** "Label  value", centred as one line; the value shrinks to fit. */
-  const detail = (labelText: string, value: string, y: number) => {
-    ctx.font = `600 24px ${family}`;
-    const labelFont = ctx.font;
-    const lw = ctx.measureText(`${labelText}  `).width;
-    const v = fit(ctx, value, W - 120 - lw, 26, 18, 700, family);
-    const valueFont = ctx.font;
-    const vw = ctx.measureText(v).width;
-    const start = W / 2 - (lw + vw) / 2;
-    ctx.textAlign = "left";
-    ctx.font = labelFont;
-    ctx.fillStyle = MUTED;
-    ctx.fillText(`${labelText}  `, start, y);
-    ctx.font = valueFont;
-    ctx.fillStyle = BODY;
-    ctx.fillText(v, start + lw, y);
-    ctx.textAlign = "center";
-  };
-  detail("Class:", card.className ?? "—", below + 58);
-  detail("Roll No:", card.rollNo ?? "—", below + 100);
+  // Name, class and roll no.: laid out from their real size and centred in
+  // the space between the photo and the bottom band (never touching it).
+  const areaTop = py + ph + 6 + 28;
+  const areaBottom = H - 136;
+  const maxWidth = W - 2 * SAFE - 20;
+  let lines: { line: Line; gap: number }[] = [];
+  for (const shrink of [0, 4, 8]) {
+    const name = fitLines(ctx, card.fullName, maxWidth, [40 - shrink, 36 - shrink, 32 - shrink, 28 - shrink], 2, 800, family);
+    const detailSizes = [26 - shrink, 24 - shrink, 22 - shrink, 20 - shrink].filter((s) => s >= 16);
+    const cls = detailLines(ctx, "Class:", card.className ?? "—", maxWidth, detailSizes, family);
+    lines = [
+      ...name.lines.map((text, i) => ({ line: { text, size: name.size, weight: 800, color: INK }, gap: i === 0 ? 0 : name.size * 0.2 })),
+      ...cls.map((line, i) => ({ line, gap: i === 0 ? 20 : 6 })),
+      ...detailLines(ctx, "Roll No:", card.rollNo ?? "—", maxWidth, detailSizes, family).map((line, i) => ({ line, gap: i === 0 ? (cls.length > 1 ? 16 : 10) : 6 })),
+    ];
+    if (lines.reduce((h, l) => h + l.gap + l.line.size, 0) <= areaBottom - areaTop) break;
+  }
+  const height = lines.reduce((h, l) => h + l.gap + l.line.size, 0);
+  let y = areaTop + Math.max(0, (areaBottom - areaTop - height) / 2);
+  for (const { line, gap } of lines) {
+    y += gap + line.size;
+    const baseline = y - line.size * 0.2;
+    if (line.label) {
+      ctx.font = font(600, line.size - 2, family);
+      const label = `${line.label}  `;
+      const lw = ctx.measureText(label).width;
+      ctx.font = font(line.weight, line.size, family);
+      const vw = ctx.measureText(line.text).width;
+      const start = W / 2 - (lw + vw) / 2;
+      ctx.textAlign = "left";
+      ctx.font = font(600, line.size - 2, family);
+      ctx.fillStyle = MUTED;
+      ctx.fillText(label, start, baseline);
+      ctx.font = font(line.weight, line.size, family);
+      ctx.fillStyle = line.color;
+      ctx.fillText(line.text, start + lw, baseline);
+      ctx.textAlign = "center";
+    } else {
+      ctx.font = font(line.weight, line.size, family);
+      ctx.fillStyle = line.color;
+      ctx.fillText(line.text, W / 2, baseline);
+    }
+  }
 
   bottomCurve(ctx);
   ctx.textAlign = "left";
-  cardBorder(ctx);
 }
 
 /* ---------------------------------------------------------------- back */
@@ -266,7 +315,6 @@ export function drawFront(canvas: HTMLCanvasElement, card: CardFace, photo: HTML
 export function drawBack(canvas: HTMLCanvasElement, card: CardFace, family: string) {
   const ctx = setup(canvas);
   if (!ctx) return;
-  cardBody(ctx);
 
   // Simple header: the school name on a navy band.
   ctx.fillStyle = NAVY;
@@ -275,13 +323,14 @@ export function drawBack(canvas: HTMLCanvasElement, card: CardFace, family: stri
   ctx.fillRect(0, 112, W, 8);
   ctx.textAlign = "center";
   ctx.fillStyle = "#ffffff";
-  const school = title(ctx, card.schoolName, W - 80, [30, 26, 22], 700, family);
+  const school = fitLines(ctx, card.schoolName, W - 2 * SAFE, [30, 27, 24, 22], 2, 700, family);
+  ctx.font = font(700, school.size, family);
   const lh = school.size * 1.15;
   const sy = school.lines.length === 1 ? 70 : 52;
   school.lines.forEach((l, i) => ctx.fillText(l, W / 2, sy + i * lh));
   ctx.textAlign = "left";
 
-  // Details list.
+  // Details list: long values wrap onto a second line instead of being cut.
   const rows: [string, string][] = [
     ["Name", card.fullName],
     ["Father Name", card.guardianName ?? "—"],
@@ -289,59 +338,72 @@ export function drawBack(canvas: HTMLCanvasElement, card: CardFace, family: stri
     ["Course/Class", card.className ?? "—"],
     ["Phone No.", card.guardianPhone ?? "—"],
   ];
-  const lx = 44;
+  const lx = SAFE + 4;
   const vx = 232;
+  const valueWidth = W - lx - vx;
+  const laid = rows.map(([k, v]) => ({ k, ...fitLines(ctx, v, valueWidth, [23, 21, 19], 2, 500, family) }));
+  // Very long text everywhere: tighten the rows so the QR code keeps its size.
+  const extra = laid.reduce((n, r) => n + r.lines.length - 1, 0);
+  const rowGap = extra > 2 ? 50 : 56;
   let y = 182;
-  for (const [k, v] of rows) {
-    ctx.font = `700 22px ${family}`;
+  for (const r of laid) {
+    ctx.font = font(700, 22, family);
     ctx.fillStyle = INK;
-    ctx.fillText(`${k}:`, lx, y);
+    ctx.fillText(`${r.k}:`, lx, y);
+    ctx.font = font(500, r.size, family);
     ctx.fillStyle = BODY;
-    ctx.fillText(fit(ctx, v, W - 44 - vx, 23, 16, 500, family), vx, y);
-    ctx.fillStyle = "#e2e8f0";
-    ctx.fillRect(lx, y + 16, W - 88, 1.5);
-    y += 56;
+    r.lines.forEach((l, i) => ctx.fillText(l, vx, y + i * (r.size + 5)));
+    const last = y + (r.lines.length - 1) * (r.size + 5);
+    ctx.fillStyle = RULE;
+    ctx.fillRect(lx, last + 16, W - 2 * lx, 1.5);
+    y = last + rowGap;
   }
 
-  // QR code (middle, right) with a short explanation on the left.
-  const qs = 230;
-  const qx = W - 44 - qs;
-  const qy = 470;
+  // Instructions at the bottom (above the band), measured first so the
+  // QR code and the signature can use the space in between.
+  ctx.font = font(500, 16, family);
+  const note = wrap(ctx, `Note: ${BACK_NOTE}`, W - 2 * lx, 3);
+  const noteTop = H - 60 - 18 - (note.length - 1) * 22;
+
+  // QR code (right) with a short explanation on the left, below the
+  // details. It only shrinks if long details took the room (never below a
+  // reliably scannable size). The signature sits between it and the note.
+  const qy = Math.max(470, y - rowGap + 16 + 40);
+  const qs = Math.max(176, Math.min(230, noteTop - 16 - 90 - qy));
+  const sigY = Math.round(Math.max(qy + qs + 44, (qy + qs + noteTop - 16) / 2 - 8));
+  const qx = W - lx - qs;
   drawQr(ctx, card.qr, qx, qy, qs);
-  ctx.strokeStyle = LINE;
+  ctx.strokeStyle = "#cbd5e1";
   ctx.lineWidth = 2;
   ctx.strokeRect(qx, qy, qs, qs);
-  ctx.font = `700 20px ${family}`;
+  ctx.font = font(700, 20, family);
   ctx.fillStyle = INK;
-  ctx.fillText("Attendance", lx, qy + 40);
-  ctx.font = `500 18px ${family}`;
+  ctx.fillText("Attendance", lx, qy + 36);
+  ctx.font = font(500, 18, family);
   ctx.fillStyle = MUTED;
-  wrap(ctx, "Show this QR code at the school counter to mark your attendance.", qx - lx - 24, 4).forEach((l, i) => ctx.fillText(l, lx, qy + 74 + i * 26));
+  wrap(ctx, "Show this QR code at the school counter to mark your attendance.", qx - lx - 24, 4).forEach((l, i) => ctx.fillText(l, lx, qy + 68 + i * 25));
   const issued = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date());
-  ctx.font = `600 17px ${family}`;
+  ctx.font = font(600, 17, family);
   ctx.fillStyle = BODY;
   ctx.fillText(`Issued: ${issued}`, lx, qy + qs - 6);
 
   // Principal's signature.
-  const sigY = 800;
   ctx.fillStyle = INK;
-  ctx.fillRect(W - 44 - 280, sigY, 280, 1.5);
+  ctx.fillRect(W - lx - 280, sigY, 280, 1.5);
   ctx.textAlign = "center";
-  ctx.font = `600 18px ${family}`;
+  ctx.font = font(600, 18, family);
   ctx.fillStyle = BODY;
-  ctx.fillText("Principal's Signature", W - 44 - 140, sigY + 30);
+  ctx.fillText("Principal's Signature", W - lx - 140, sigY + 28);
   ctx.textAlign = "left";
 
   // Instructions.
-  ctx.font = `500 16px ${family}`;
-  const note = wrap(ctx, `Note: ${BACK_NOTE}`, W - 88, 3);
+  ctx.font = font(500, 16, family);
   ctx.fillStyle = "#475569";
-  note.forEach((l, i) => ctx.fillText(l, lx, 878 + i * 23));
+  note.forEach((l, i) => ctx.fillText(l, lx, noteTop + i * 22));
 
-  // Bottom band.
+  // Bottom band, to the card edges.
   ctx.fillStyle = BLUE;
   ctx.fillRect(0, H - 52, W, 8);
   ctx.fillStyle = NAVY;
   ctx.fillRect(0, H - 44, W, 44);
-  cardBorder(ctx);
 }

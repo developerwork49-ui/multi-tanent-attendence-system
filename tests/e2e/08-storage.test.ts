@@ -31,9 +31,12 @@ test("storage and quotas (Phase 11)", async (t) => {
     await a.action(`/school/students/${id}`, "uploadPhoto", [undefined, new Form({ studentId: String(id), photo: JPEG(50_000) })]);
     const after2 = (await sys((tx) => tx.school.findUniqueOrThrow({ where: { id: s.id } }))).storageUsedBytes;
     assert.ok(after2 - after1 >= BigInt(50_000), "photo bytes counted");
-    const data = await a.get("/school/data");
-    assert.match(data.text, /Student photos/);
-    assert.match(data.text, /Indexes/);
+    // The School Admin sees only usage against the limit, no database details.
+    assert.equal((await a.get("/school/data")).status, 404);
+    const dash = await a.get("/school");
+    assert.match(dash.text, /Storage/);
+    assert.ok(!/Indexes|Overhead/.test(dash.text), "no technical database details");
+    assert.ok(!(await a.get("/school/plan")).html.includes("/school/data"));
   });
 
   await t.test("warning at 80%, full at 100%: adds blocked, attendance still works", async () => {
@@ -41,8 +44,8 @@ test("storage and quotas (Phase 11)", async (t) => {
     await addStudents(s.id, 30);
     const a = new Client();
     await a.login(s.admin.email, s.admin.password);
-    // Measure the real usage (data + indexes + overhead), then set the quota around it.
-    await a.get("/school/data");
+    // Measure the real usage (data + indexes + overhead; the dashboard saves it), then set the quota around it.
+    await a.get("/school");
     const used = Number((await sys((tx) => tx.school.findUniqueOrThrow({ where: { id: s.id } }))).storageUsedBytes);
     assert.ok(used > 0);
     const setQuota = (bytes: number) => sys((tx) => tx.school.update({ where: { id: s.id }, data: { storageQuotaOverrideBytes: BigInt(Math.round(bytes)) } }));

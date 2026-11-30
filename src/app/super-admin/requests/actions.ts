@@ -268,7 +268,7 @@ export async function activateRequest(_prev: FormState, formData: FormData): Pro
       }
       const done = await activateUpgrade(tx, r, { actorId: user.id, ip, payment, submissionId, removeCustomQuota });
       for (const to of await recipientsFor(tx, r)) emails.push(activatedEmail(r, to, done.plan, done.endsOn, null, settings.platformName, base));
-      return { ok: true, message: `${r.schoolName} is now on ${done.plan.name}. All existing data is unchanged.` };
+      return { ok: true, message: `${r.schoolName} is now on ${done.plan.name}, from today until ${done.endsOn}. All existing data is unchanged.` };
     });
     return finish(result, emails);
   } catch (error) {

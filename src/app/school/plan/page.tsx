@@ -118,9 +118,8 @@ async function Content() {
                   confirm={`Send a renewal request for ${renewable.plan.name}?`}
                 />
                 <span className="text-xs text-zinc-500">
-                  {sub
-                    ? `Adds one more ${periodWord(renewable.plan.billingPeriod)} after ${formatDate(sub.endsAt, tz)}, once the payment is verified.`
-                    : `Starts a new ${periodWord(renewable.plan.billingPeriod)} as soon as the payment is verified.`}
+                  {`A new ${periodWord(renewable.plan.billingPeriod)} starts on the day the payment is verified.`}
+                  {sub && " Days left on the current subscription are not carried over."}
                 </span>
               </div>
             )}
@@ -225,7 +224,7 @@ async function Content() {
             <li>Choose a plan (or click Renew subscription) and send the request.</li>
             <li>We review it and tell you the amount due.</li>
             <li>Pay and send us the payment details here.</li>
-            <li>After we verify the payment, the new limits apply at once.</li>
+            <li>After we verify the payment, the new plan starts that day and runs for one full billing period. The old plan ends at that moment; its remaining days are not carried over.</li>
           </ol>
           <p className="border-t border-zinc-100 px-5 py-3 text-xs text-zinc-500">
             Your students, classes and attendance are never deleted or reset. A new plan replaces the old limits: a 1.5 GB plan gives 1.5 GB in total.
