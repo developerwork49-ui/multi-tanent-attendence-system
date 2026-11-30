@@ -11,7 +11,7 @@ import { ImportFileError, checkRows, readTable, type ParsedRow } from "@/lib/imp
 import type { ImportReport, ReportRow } from "@/lib/import-types";
 import { newQrToken } from "@/lib/students";
 import { NEW_STUDENT_BYTES, measureUsage, saveUsage, storageStatus } from "@/lib/storage";
-import { limitMessage, studentCapacity } from "@/lib/student-limit";
+import { importFits, limitMessage, studentCapacity } from "@/lib/student-limit";
 import { classDisplayName, splitClassName } from "@/lib/classes";
 import { dateOnlyToDb } from "@/lib/dates";
 
@@ -92,7 +92,7 @@ async function planImport(tx: Tx, schoolId: number, rows: ParsedRow[], mode: "sk
 
   const [status, capacity] = await Promise.all([storageStatus(tx, schoolId), studentCapacity(tx, schoolId)]);
   const neededBytes = creates.length * NEW_STUDENT_BYTES;
-  const studentsEnough = capacity.limit === null || capacity.active + creates.length <= capacity.limit;
+  const studentsEnough = importFits(capacity, creates.length);
   const order = { error: 0, skip: 1, update: 2, create: 3 } as const;
   return {
     creates,

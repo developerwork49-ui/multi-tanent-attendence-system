@@ -39,6 +39,18 @@ export async function studentCapacity(tx: Tx, schoolId: number): Promise<Student
 
 export class StudentLimitError extends Error {}
 
+/**
+ * Whether an import that CREATES `creating` new students fits the plan.
+ * Updating students who already exist never counts (it adds nobody), so an
+ * update-only import works even when the school is at or over its limit
+ * (e.g. after a downgrade) - the same as editing one student by hand.
+ */
+export function importFits(c: StudentCapacity, creating: number): boolean {
+  if (creating <= 0) return true;
+  if (c.level === "expired") return false;
+  return c.limit === null || c.active + creating <= c.limit;
+}
+
 /** The message shown when `adding` more students would go over the limit (or the plan is not active). */
 export function limitMessage(c: StudentCapacity, adding: number): string {
   if (c.level === "expired") return c.blockedMessage ?? "Your subscription is not active, so new students can't be added.";

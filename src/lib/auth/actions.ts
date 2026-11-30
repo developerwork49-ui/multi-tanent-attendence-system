@@ -9,6 +9,7 @@ import {
   verifyPassword,
   PASSWORD_MAX_LENGTH,
 } from "@/lib/auth/password";
+import { signInBlock } from "@/lib/auth/sign-in-rules";
 import { changeOwnPasswordSchema } from "@/lib/validation/school";
 import { invalid, type FormState } from "@/lib/form";
 import {
@@ -114,14 +115,13 @@ export async function login(
   }
 
   // Correct password, but the account or its school is switched off.
-  const schoolInactive =
-    user.role !== "SUPER_ADMIN" && user.school?.status !== "ACTIVE";
-  if (!user.isActive || schoolInactive) {
+  const blocked = signInBlock(user);
+  if (blocked) {
     await writeAudit({
       action: "auth.login_blocked",
       schoolId: user.schoolId,
       actorUserId: user.id,
-      details: { reason: !user.isActive ? "user_inactive" : "school_inactive" },
+      details: { reason: blocked },
       ipAddress: ip,
     });
     return {

@@ -91,7 +91,7 @@ async function FooterContent() {
         <div>
           <h2 className="mb-3 text-sm font-medium text-zinc-950">Product</h2>
           <ul className={col}>
-            {SITE_LINKS.filter((l) => l.href === "/pricing" || l.href === "/how-it-works").map((l) => (
+            {SITE_LINKS.filter((l) => l.href === "/pricing" || l.href === "/how-it-works" || l.href === "/student-card").map((l) => (
               <li key={l.href}>
                 <Link href={l.href} className={link}>
                   {l.label}
