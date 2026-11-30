@@ -5,6 +5,8 @@ import { insertAudit } from "@/lib/audit";
 import { addDays, dateOnlyToDb, dbToDateOnly, startOfDayInZone, todayInZone } from "@/lib/dates";
 import { fmtMinute, isSchoolDay, type Schedule } from "@/lib/attendance-window";
 import { getSchedule } from "@/lib/school-settings";
+import { dayCounts, markUnmarkedAbsent, presentPerDay, removeAutoAbsents } from "@/lib/attendance-store";
+import { planAccess } from "@/lib/plan-access";
 
 /*
  * Closing a school day ("finalizing"): every active student without a
@@ -62,7 +64,7 @@ async function waitingDevices(tx: Tx, schoolId: number, closeAt: Date): Promise<
 }
 
 async function attendanceTaken(tx: Tx, schoolId: number, date: string): Promise<boolean> {
-  return (await tx.attendance.count({ where: { schoolId, date: dateOnlyToDb(date), status: "PRESENT" }, take: 1 })) > 0;
+  return (await dayCounts(tx, schoolId, date)).present > 0;
 }
 
 /** Where `date` stands for the school. */
@@ -125,12 +127,7 @@ export async function finalizeDay(
   if (!claimed.length) return { ok: false, reason: "finalized" };
 
   // Students who were enrolled by the time the day closed and have no mark.
-  const absent = await tx.$executeRaw`
-    INSERT INTO attendance (student_id, date, school_id, status, source, marked_at, marked_by_id)
-    SELECT s.id, ${day}::date, s.school_id, 'ABSENT'::attendance_status, 'AUTO'::attendance_source, now(), ${opts.byUserId}
-    FROM students s
-    WHERE s.school_id = ${opts.schoolId} AND s.status = 'ACTIVE' AND s.created_at < ${closeAt}
-    ON CONFLICT (student_id, date) DO NOTHING`;
+  const absent = await markUnmarkedAbsent(tx, { schoolId: opts.schoolId, date: opts.date, byUserId: opts.byUserId, createdBefore: closeAt });
   await tx.attendanceDay.update({ where: { schoolId_date: { schoolId: opts.schoolId, date: day } }, data: { absentCount: absent } });
   await insertAudit(tx, {
     action: "attendance.finalize",
@@ -149,6 +146,8 @@ export async function finalizeDay(
  * pages, the daily job).
  */
 export async function autoFinalize(tx: Tx, schoolId: number, tz: string, now = new Date()): Promise<{ date: string; absent: number }[]> {
+  // No current subscription = no attendance at all, automatic absents included.
+  if (!(await planAccess(tx, schoolId, now)).active) return [];
   const schedule = await getSchedule(tx, schoolId);
   const today = todayInZone(tz, now);
   const from = addDays(today, -(AUTO_LOOKBACK_DAYS - 1));
@@ -159,10 +158,10 @@ export async function autoFinalize(tx: Tx, schoolId: number, tz: string, now = n
   if (!candidates.length) return [];
   const [done, taken] = await Promise.all([
     tx.attendanceDay.findMany({ where: { schoolId, date: { gte: dateOnlyToDb(from) } }, select: { date: true } }),
-    tx.attendance.groupBy({ by: ["date"], where: { schoolId, date: { gte: dateOnlyToDb(from) }, status: "PRESENT" } }),
+    presentPerDay(tx, schoolId, from, today),
   ]);
   const closed = new Set(done.map((r) => dbToDateOnly(r.date)));
-  const withAttendance = new Set(taken.map((r) => dbToDateOnly(r.date)));
+  const withAttendance = new Set(taken.keys());
   const out: { date: string; absent: number }[] = [];
   for (const d of candidates) {
     if (closed.has(d) || !withAttendance.has(d)) continue;
@@ -181,16 +180,16 @@ export async function reopenDay(tx: Tx, opts: { schoolId: number; date: string; 
   const day = dateOnlyToDb(opts.date);
   const r = await tx.attendanceDay.updateMany({ where: { schoolId: opts.schoolId, date: day, status: "FINALIZED" }, data: { status: "REOPENED" } });
   if (!r.count) return { ok: false, removed: 0 };
-  const removed = await tx.attendance.deleteMany({ where: { schoolId: opts.schoolId, date: day, status: "ABSENT", source: "AUTO" } });
+  const removed = await removeAutoAbsents(tx, opts.schoolId, opts.date);
   await insertAudit(tx, {
     action: "attendance.reopen",
     schoolId: opts.schoolId,
     actorUserId: opts.byUserId,
     entityType: "attendance_day",
     entityId: opts.date,
-    details: { removed: removed.count },
+    details: { removed },
   });
-  return { ok: true, removed: removed.count };
+  return { ok: true, removed };
 }
 
 /** "08:30" style close time for messages. */

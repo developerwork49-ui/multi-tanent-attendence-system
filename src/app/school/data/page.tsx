@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Data" };
 /** Plain names for the database tables a school's data lives in. */
 const LABEL: Record<string, string> = {
   students: "Students",
-  attendance: "Attendance marks",
+  attendance_months: "Attendance (one row per student per month)",
   student_photos: "Student photos",
   scan_events: "Counter scan log",
   counter_devices: "Counter computers",

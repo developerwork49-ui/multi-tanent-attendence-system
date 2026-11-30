@@ -1,4 +1,5 @@
 import type { Tx } from "@/lib/db-scope";
+import { countSchoolMarks } from "@/lib/attendance-store";
 
 /*
  * Permanently deletes ONE school and everything that belongs to it, in an
@@ -29,7 +30,9 @@ export async function deleteSchoolData(tx: Tx, schoolId: number): Promise<Delete
   await tx.scanEvent.deleteMany({ where: bySchool });
   await tx.counterDevice.deleteMany({ where: bySchool });
   await tx.notificationRead.deleteMany({ where: bySchool });
-  const attendance = await tx.attendance.deleteMany({ where: bySchool });
+  // Counted as marks (days), not as the monthly rows that hold them.
+  const attendance = await countSchoolMarks(tx, schoolId);
+  await tx.attendanceMonth.deleteMany({ where: bySchool });
 
   // Students and classes.
   const photos = await tx.studentPhoto.deleteMany({ where: bySchool });
@@ -51,7 +54,7 @@ export async function deleteSchoolData(tx: Tx, schoolId: number): Promise<Delete
 
   return {
     students: students.count,
-    attendance: attendance.count,
+    attendance,
     classes: classes.count,
     logins: logins.count,
     subscriptions: subscriptions.count,

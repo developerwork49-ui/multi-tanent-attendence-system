@@ -2,9 +2,11 @@ import { counterDb } from "@/lib/db";
 import { counterApi, json } from "@/lib/counter-api";
 import { markArrival } from "@/lib/attendance-marking";
 import { insertAudit } from "@/lib/audit";
-import { addDays, dateOnlyToDb, isDateOnly, todayInZone } from "@/lib/dates";
+import { addDays, isDateOnly, todayInZone } from "@/lib/dates";
 import { COUNTER_EDIT_DAYS } from "@/lib/scan-types";
 import { tokenFromScan } from "@/lib/students";
+import { readMark, writeMark } from "@/lib/attendance-store";
+import { PlanInactiveError, assertAttendanceAllowed } from "@/lib/plan-access";
 
 type Body =
   | { type: "scan"; code: string }
@@ -42,7 +44,7 @@ export async function POST(req: Request) {
       by = { studentId: sid };
     }
     const result = await counterDb(user, (tx) =>
-      markArrival(tx, { schoolId: user.school.id, timezone: tz, by, source: body.type === "scan" ? "QR_SCAN" : "MANUAL", markedById: user.id }),
+      markArrival(tx, { schoolId: user.school.id, timezone: tz, by, source: body.type === "scan" ? "QR_SCAN" : "MANUAL", markedById: user.id, who: "counter" }),
     );
     return json({ ok: true, date: todayInZone(tz), result });
   }
@@ -55,29 +57,32 @@ export async function POST(req: Request) {
     if (body.date < addDays(todayInZone(tz), -COUNTER_EDIT_DAYS)) {
       return json({ ok: false, error: `The counter can correct the last ${COUNTER_EDIT_DAYS} days only. Ask the School Admin to change older days.` }, 403);
     }
-    const day = dateOnlyToDb(body.date);
-    const out = await counterDb(user, async (tx) => {
-      const s = await tx.student.findUnique({ where: { id: sid }, select: { id: true } });
-      if (!s) return { ok: false, error: "Student not found." };
-      const key = { studentId_date: { studentId: sid, date: day } };
-      const before = await tx.attendance.findUnique({ where: key, select: { status: true } });
-      if ((before?.status ?? null) === status) return { ok: true };
-      if (status === null) await tx.attendance.delete({ where: key });
-      else {
-        const data = { status, source: "MANUAL" as const, markedAt: new Date(), markedById: user.id };
-        await tx.attendance.upsert({ where: key, create: { studentId: sid, date: day, schoolId: user.school.id, ...data }, update: data });
-      }
-      await insertAudit(tx, {
-        action: "attendance.update",
-        schoolId: user.school.id,
-        actorUserId: user.id,
-        entityType: "attendance",
-        entityId: `${sid}:${body.date}`,
-        details: { from: before?.status ?? null, to: status, by: "counter" },
+    const schoolId = user.school.id;
+    const date = body.date;
+    let out: { ok: boolean; error?: string; status?: number };
+    try {
+      out = await counterDb(user, async (tx) => {
+        await assertAttendanceAllowed(tx, schoolId, "counter");
+        const s = await tx.student.findFirst({ where: { id: sid, schoolId }, select: { id: true } });
+        if (!s) return { ok: false, error: "Student not found.", status: 404 };
+        const before = await readMark(tx, schoolId, sid, date, { lock: true });
+        if ((before?.status ?? null) === status) return { ok: true };
+        await writeMark(tx, schoolId, sid, date, status === null ? null : { status, source: "MANUAL", markedAt: new Date(), markedById: user.id });
+        await insertAudit(tx, {
+          action: "attendance.update",
+          schoolId: user.school.id,
+          actorUserId: user.id,
+          entityType: "attendance",
+          entityId: `${sid}:${body.date}`,
+          details: { from: before?.status ?? null, to: status, by: "counter" },
+        });
+        return { ok: true };
       });
-      return { ok: true };
-    });
-    return json(out, out.ok ? 200 : 404);
+    } catch (error) {
+      if (error instanceof PlanInactiveError) return json({ ok: false, error: error.message, code: "subscription-inactive" }, 402);
+      throw error;
+    }
+    return json({ ok: out.ok, ...(out.error && { error: out.error }) }, out.ok ? 200 : (out.status ?? 400));
   }
   return json({ ok: false, error: "Invalid request." }, 400);
 }

@@ -1,20 +1,27 @@
 import "server-only";
 import type { Tx } from "@/lib/db";
-import { dateOnlyToDb, shiftMonth } from "@/lib/dates";
+import { shiftMonth } from "@/lib/dates";
+import { dayKey, monthOf } from "@/lib/attendance-store";
 
-/* Attendance reports for one school (run inside that school's scope). */
+/*
+ * Attendance reports for one school (run inside that school's scope).
+ * Attendance is one row per student per MONTH (attendance_months), with the
+ * days in a JSON object: {"1": "P", "2": "A", ...}. Every query names the
+ * school explicitly, on top of Row-Level Security.
+ */
 
 export type ClassDay = { classGroupId: number | null; active: number; present: number; absent: number };
 
-/** Per class section: active students and today's present / absent marks. */
+/** Per class section: active students and present / absent marks on `date`. */
 export async function dailyByClass(tx: Tx, schoolId: number, date: string): Promise<ClassDay[]> {
+  const day = dayKey(date);
   const rows = await tx.$queryRaw<{ class_group_id: number | null; active: bigint; present: bigint; absent: bigint }[]>`
     SELECT s.class_group_id,
            count(*) AS active,
-           count(*) FILTER (WHERE a.status = 'PRESENT') AS present,
-           count(*) FILTER (WHERE a.status = 'ABSENT') AS absent
+           count(*) FILTER (WHERE m.days_data ->> ${day}::text = 'P') AS present,
+           count(*) FILTER (WHERE m.days_data ->> ${day}::text = 'A') AS absent
       FROM students s
-      LEFT JOIN attendance a ON a.student_id = s.id AND a.date = ${dateOnlyToDb(date)}::date
+      LEFT JOIN attendance_months m ON m.student_id = s.id AND m.school_id = s.school_id AND m.month = ${monthOf(date)}
      WHERE s.school_id = ${schoolId} AND s.status = 'ACTIVE'
      GROUP BY s.class_group_id`;
   return rows.map((r) => ({ classGroupId: r.class_group_id, active: Number(r.active), present: Number(r.present), absent: Number(r.absent) }));
@@ -23,33 +30,29 @@ export async function dailyByClass(tx: Tx, schoolId: number, date: string): Prom
 export type Missing = { id: number; fullName: string; studentCode: string; rollNo: string | null; className: string | null; guardianPhone: string | null; status: "ABSENT" | null };
 
 /** Active students who are absent or not marked on `date` (optionally one class). */
-export async function missingOn(tx: Tx, date: string, classGroupId: number | null, limit = 500): Promise<Missing[]> {
-  const rows = await tx.student.findMany({
-    where: {
-      status: "ACTIVE",
-      ...(classGroupId !== null && { classGroupId }),
-      attendance: { none: { date: dateOnlyToDb(date), status: "PRESENT" } },
-    },
-    orderBy: [{ classGroup: { sortOrder: "asc" } }, { classGroup: { name: "asc" } }, { rollNo: "asc" }, { fullName: "asc" }],
-    take: limit,
-    select: {
-      id: true,
-      fullName: true,
-      studentCode: true,
-      rollNo: true,
-      guardianPhone: true,
-      classGroup: { select: { name: true } },
-      attendance: { where: { date: dateOnlyToDb(date) }, select: { status: true } },
-    },
-  });
+export async function missingOn(tx: Tx, schoolId: number, date: string, classGroupId: number | null, limit = 500): Promise<Missing[]> {
+  const day = dayKey(date);
+  const month = monthOf(date);
+  const rows = await tx.$queryRaw<
+    { id: number; full_name: string; student_code: string; roll_no: string | null; guardian_phone: string | null; class_name: string | null; mark: string | null }[]
+  >`
+    SELECT s.id, s.full_name, s.student_code, s.roll_no, s.guardian_phone, c.name AS class_name, m.days_data ->> ${day}::text AS mark
+      FROM students s
+      LEFT JOIN class_groups c ON c.id = s.class_group_id AND c.school_id = s.school_id
+      LEFT JOIN attendance_months m ON m.student_id = s.id AND m.school_id = s.school_id AND m.month = ${month}
+     WHERE s.school_id = ${schoolId} AND s.status = 'ACTIVE'
+       AND (${classGroupId}::int IS NULL OR s.class_group_id = ${classGroupId}::int)
+       AND (m.days_data ->> ${day}::text IS DISTINCT FROM 'P')
+     ORDER BY c.sort_order ASC NULLS LAST, c.name ASC NULLS LAST, s.roll_no ASC NULLS LAST, s.full_name ASC
+     LIMIT ${limit}`;
   return rows.map((r) => ({
     id: r.id,
-    fullName: r.fullName,
-    studentCode: r.studentCode,
-    rollNo: r.rollNo,
-    guardianPhone: r.guardianPhone,
-    className: r.classGroup?.name ?? null,
-    status: r.attendance[0]?.status === "ABSENT" ? "ABSENT" : null,
+    fullName: r.full_name,
+    studentCode: r.student_code,
+    rollNo: r.roll_no,
+    guardianPhone: r.guardian_phone,
+    className: r.class_name,
+    status: r.mark === "A" ? "ABSENT" : null,
   }));
 }
 
@@ -57,21 +60,24 @@ export type ClassMonth = { classGroupId: number | null; students: number; presen
 
 /** Per class section for one month: active students and their present / absent marks. */
 export async function monthlyByClass(tx: Tx, schoolId: number, month: string): Promise<{ rows: ClassMonth[]; schoolDays: number }> {
-  const from = dateOnlyToDb(`${month}-01`);
-  const to = dateOnlyToDb(`${shiftMonth(month, 1)}-01`);
   const [rows, days] = await Promise.all([
     tx.$queryRaw<{ class_group_id: number | null; students: bigint; present: bigint; absent: bigint }[]>`
       SELECT s.class_group_id,
-             count(DISTINCT s.id) AS students,
-             count(a.student_id) FILTER (WHERE a.status = 'PRESENT') AS present,
-             count(a.student_id) FILTER (WHERE a.status = 'ABSENT') AS absent
+             count(*) AS students,
+             coalesce(sum(x.p), 0)::bigint AS present,
+             coalesce(sum(x.a), 0)::bigint AS absent
         FROM students s
-        LEFT JOIN attendance a ON a.student_id = s.id AND a.date >= ${from}::date AND a.date < ${to}::date
+        LEFT JOIN attendance_months m ON m.student_id = s.id AND m.school_id = s.school_id AND m.month = ${month}
+        LEFT JOIN LATERAL (
+          SELECT count(*) FILTER (WHERE e.value = 'P') AS p, count(*) FILTER (WHERE e.value = 'A') AS a
+            FROM jsonb_each_text(coalesce(m.days_data, '{}'::jsonb)) e
+        ) x ON true
        WHERE s.school_id = ${schoolId} AND s.status = 'ACTIVE'
        GROUP BY s.class_group_id`,
     tx.$queryRaw<{ n: bigint }[]>`
-      SELECT count(DISTINCT date) AS n FROM attendance
-       WHERE school_id = ${schoolId} AND date >= ${from}::date AND date < ${to}::date AND status = 'PRESENT'`,
+      SELECT count(DISTINCT e.key) AS n
+        FROM attendance_months m, jsonb_each_text(m.days_data) e
+       WHERE m.school_id = ${schoolId} AND m.month = ${month} AND e.value = 'P'`,
   ]);
   return {
     rows: rows.map((r) => ({ classGroupId: r.class_group_id, students: Number(r.students), present: Number(r.present), absent: Number(r.absent) })),
@@ -80,15 +86,15 @@ export async function monthlyByClass(tx: Tx, schoolId: number, month: string): P
 }
 
 /** One student's present / absent counts per month for the last `months` months (newest first). */
-export async function studentMonths(tx: Tx, studentId: number, thisMonth: string, months = 6) {
+export async function studentMonths(tx: Tx, schoolId: number, studentId: number, thisMonth: string, months = 6) {
   const first = shiftMonth(thisMonth, -(months - 1));
   const rows = await tx.$queryRaw<{ month: string; present: bigint; absent: bigint }[]>`
-    SELECT to_char(date, 'YYYY-MM') AS month,
-           count(*) FILTER (WHERE status = 'PRESENT') AS present,
-           count(*) FILTER (WHERE status = 'ABSENT') AS absent
-      FROM attendance
-     WHERE student_id = ${studentId} AND date >= ${dateOnlyToDb(`${first}-01`)}::date
-     GROUP BY 1`;
+    SELECT m.month,
+           count(*) FILTER (WHERE e.value = 'P') AS present,
+           count(*) FILTER (WHERE e.value = 'A') AS absent
+      FROM attendance_months m, jsonb_each_text(m.days_data) e
+     WHERE m.school_id = ${schoolId} AND m.student_id = ${studentId} AND m.month >= ${first}
+     GROUP BY m.month`;
   const by = new Map(rows.map((r) => [r.month, r]));
   return Array.from({ length: months }, (_, i) => {
     const m = shiftMonth(thisMonth, -i);

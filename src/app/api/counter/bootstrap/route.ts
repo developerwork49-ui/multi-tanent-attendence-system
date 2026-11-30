@@ -2,6 +2,7 @@ import { counterDb } from "@/lib/db";
 import { counterApi, json } from "@/lib/counter-api";
 import { getSchedule } from "@/lib/school-settings";
 import { todayInZone } from "@/lib/dates";
+import { attendanceBlockedMessage, planAccess } from "@/lib/plan-access";
 
 /**
  * Everything the counter needs to work: school, schedule, classes and the
@@ -14,16 +15,19 @@ export async function GET(req: Request) {
   if ("response" in auth) return auth.response;
   const { user } = auth;
   const data = await counterDb(user, async (tx) => {
-    const [school, schedule, classes, students] = await Promise.all([
-      tx.school.findUniqueOrThrow({ where: { id: user.school.id }, select: { name: true, timezone: true } }),
-      getSchedule(tx, user.school.id),
-      tx.classGroup.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
+    const schoolId = user.school.id;
+    const [school, schedule, classes, students, access] = await Promise.all([
+      tx.school.findUniqueOrThrow({ where: { id: schoolId }, select: { name: true, timezone: true } }),
+      getSchedule(tx, schoolId),
+      tx.classGroup.findMany({ where: { schoolId, isActive: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
       tx.student.findMany({
+        where: { schoolId },
         orderBy: [{ fullName: "asc" }, { id: "asc" }],
         select: { id: true, fullName: true, studentCode: true, rollNo: true, classGroupId: true, status: true, photoKey: true, qrToken: true },
       }),
+      planAccess(tx, schoolId),
     ]);
-    return { school, schedule, classes, students };
+    return { school, schedule, classes, students, access };
   });
   return json({
     ok: true,
@@ -31,6 +35,8 @@ export async function GET(req: Request) {
     school: { id: user.school.id, ...data.school },
     today: todayInZone(data.school.timezone),
     schedule: data.schedule,
+    // Expired subscription: the counter shows why and does not take scans.
+    attendanceBlocked: data.access.active ? null : attendanceBlockedMessage(data.access, "counter"),
     classes: data.classes,
     // Compact rows: [id, name, GR No., roll, classId, active, photoKey, qrToken]
     students: data.students.map((s) => [s.id, s.fullName, s.studentCode, s.rollNo, s.classGroupId, s.status === "ACTIVE", s.photoKey, s.qrToken]),

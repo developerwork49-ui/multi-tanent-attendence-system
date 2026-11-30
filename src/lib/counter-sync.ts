@@ -7,6 +7,7 @@ import { dateOnlyToDb, dbToDateOnly, timeInZone, todayInZone } from "@/lib/dates
 import { tokenFromScan } from "@/lib/students";
 import type { ScanResult } from "@/lib/scan-types";
 import { autoFinalize } from "@/lib/finalize";
+import { PlanInactiveError, attendanceBlockedMessage, planAccess } from "@/lib/plan-access";
 
 /** Last automatic-closing check per school (per server instance): at most once a minute. */
 const lastFinalizeCheck = new Map<number, number>();
@@ -26,6 +27,9 @@ const lastFinalizeCheck = new Map<number, number>();
  *   late. Events older than MAX_AGE_DAYS are not applied ("expired").
  * - The device reports how many events it still holds; "0 left" moves its
  *   lastSyncedAt forward (used to finalize the day safely in Phase 21).
+ * - No current subscription: the whole batch is refused (PlanInactiveError,
+ *   HTTP 402) and the device KEEPS the scans; nothing is marked. Heartbeats
+ *   (empty batches) still work.
  */
 
 export const MAX_BATCH = 50;
@@ -71,7 +75,7 @@ export async function syncCounter(user: CounterContext, body: SyncBody) {
   const registerDevice = async (tx: Tx, done: boolean) => {
     try {
       await tx.counterDevice.upsert({
-        where: { id: body.deviceId },
+        where: { id: body.deviceId, schoolId: user.school.id },
         create: { id: body.deviceId, schoolId: user.school.id, userId: user.id, label: body.deviceName, lastSeenAt: receivedAt, pendingCount: pending, lastSyncedAt: done ? receivedAt : null },
         update: { userId: user.id, label: body.deviceName, lastSeenAt: receivedAt, isActive: true, pendingCount: pending, ...(done ? { lastSyncedAt: receivedAt } : {}) },
       });
@@ -79,6 +83,14 @@ export async function syncCounter(user: CounterContext, body: SyncBody) {
       throw new DeviceConflict();
     }
   };
+
+  if (body.events.length) {
+    const access = await counterDb(user, (tx) => planAccess(tx, user.school.id));
+    if (!access.active) {
+      await counterDb(user, (tx) => registerDevice(tx, false)).catch(() => {});
+      throw new PlanInactiveError(attendanceBlockedMessage(access, "counter"));
+    }
+  }
 
   let left = body.remaining;
   if (!body.events.length) {
@@ -101,7 +113,7 @@ export async function syncCounter(user: CounterContext, body: SyncBody) {
     left += results.filter((r) => "error" in r).length;
     await counterDb(user, (tx) =>
       tx.counterDevice.updateMany({
-        where: { id: body.deviceId },
+        where: { id: body.deviceId, schoolId: user.school.id },
         data: { pendingCount: left, ...(left === 0 ? { lastSyncedAt: receivedAt } : {}) },
       }),
     );
@@ -133,8 +145,8 @@ async function processEvent(
     if (before) await before(tx);
     // Same id sent twice at the same moment: the second waits here.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${e.id}, 20))`;
-    const seen = await tx.scanEvent.findUnique({ where: { id: e.id } });
-    if (seen) return { id: e.id, date: dbToDateOnly(seen.date), result: await replay(tx, seen, tz) };
+    const seen = await tx.scanEvent.findFirst({ where: { id: e.id, schoolId: user.school.id } });
+    if (seen) return { id: e.id, date: dbToDateOnly(seen.date), result: await replay(tx, user.school.id, seen, tz) };
 
     let result: ScanResult;
     if (receivedAt.getTime() - at.getTime() > MAX_AGE_DAYS * 86400_000) {
@@ -142,10 +154,10 @@ async function processEvent(
     } else if (e.type === "scan") {
       const token = e.code ? tokenFromScan(e.code) : null;
       result = token
-        ? await markArrival(tx, { schoolId: user.school.id, timezone: tz, by: { qrToken: token }, source: "QR_SCAN", markedById: user.id, at })
+        ? await markArrival(tx, { schoolId: user.school.id, timezone: tz, by: { qrToken: token }, source: "QR_SCAN", markedById: user.id, at, who: "counter" })
         : { kind: "invalid" };
     } else if (e.studentId) {
-      result = await markArrival(tx, { schoolId: user.school.id, timezone: tz, by: { studentId: e.studentId }, source: "MANUAL", markedById: user.id, at });
+      result = await markArrival(tx, { schoolId: user.school.id, timezone: tz, by: { studentId: e.studentId }, source: "MANUAL", markedById: user.id, at, who: "counter" });
     } else {
       result = { kind: "invalid" };
     }
@@ -171,13 +183,14 @@ async function processEvent(
 /** The stored outcome of an event that was already processed. */
 async function replay(
   tx: Tx,
+  schoolId: number,
   seen: { studentId: number | null; result: string; scannedAt: Date },
   tz: string,
 ): Promise<ScanResult> {
   const kind = seen.result as ScanResult["kind"];
   const s = seen.studentId
-    ? await tx.student.findUnique({
-        where: { id: seen.studentId },
+    ? await tx.student.findFirst({
+        where: { id: seen.studentId, schoolId },
         select: { id: true, fullName: true, studentCode: true, photoKey: true, classGroup: { select: { name: true } } },
       })
     : null;
@@ -187,5 +200,6 @@ async function replay(
   if (kind === "inactive" && student) return { kind, student };
   if (kind === "conflict" && student) return { kind, student, message: "Marked absent by staff after this arrival." };
   if (kind === "early" || kind === "closed" || kind === "dayoff" || kind === "expired") return { kind, message: "Outside the attendance window." };
+  if (kind === "suspended") return { kind, message: "The school's subscription was not active." };
   return { kind: kind === "invalid" ? "invalid" : "unknown" };
 }

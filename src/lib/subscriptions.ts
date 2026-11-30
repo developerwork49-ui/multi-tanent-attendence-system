@@ -32,12 +32,25 @@ export async function closeCurrent(tx: Tx, schoolId: number, now: Date): Promise
  */
 export async function startSubscription(
   tx: Tx,
-  opts: { schoolId: number; timezone: string; plan: Plan; priceMinor: number; currency: string; notes?: string | null },
+  opts: {
+    schoolId: number;
+    timezone: string;
+    plan: Plan;
+    priceMinor: number;
+    currency: string;
+    notes?: string | null;
+    /**
+     * Renewal before the end date: the new period is added on top of the
+     * days still left (the end date moves one billing period later).
+     */
+    extendFrom?: string | null;
+  },
 ) {
   const now = new Date();
   const closed = await closeCurrent(tx, opts.schoolId, now);
   const startsOn = todayInZone(opts.timezone);
-  const endsOn = periodEnd(startsOn, opts.plan.billingPeriod);
+  const base = opts.extendFrom && opts.extendFrom > startsOn ? opts.extendFrom : startsOn;
+  const endsOn = periodEnd(base, opts.plan.billingPeriod);
   const sub = await tx.subscription.create({
     data: {
       schoolId: opts.schoolId,

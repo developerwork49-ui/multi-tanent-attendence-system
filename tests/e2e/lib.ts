@@ -12,6 +12,7 @@ import { PrismaClient } from "../../src/generated/prisma/client";
 import { createDbAdapter } from "../../src/lib/db-adapter";
 import { withSystemScope, type Tx } from "../../src/lib/db-scope";
 import { hashPassword } from "../../src/lib/auth/password";
+import { dateOf, decodeMonth, writeMark, type DayMark, type MarkSource, type MarkStatus } from "../../src/lib/attendance-store";
 
 export const BASE = process.env.E2E_BASE_URL ?? "http://localhost:3123";
 export const EMAIL_DOMAIN = "e2e.example.test";
@@ -286,6 +287,31 @@ export async function makeSchool(opts: { status?: "ACTIVE" | "INACTIVE"; timezon
   return { id: school.id, slug, name: school.name, admin: { email, password } };
 }
 
+// ---------------------------------------------------------------------
+//  Attendance (stored one row per student per month; see attendance-store)
+// ---------------------------------------------------------------------
+
+export type TestMark = DayMark & { date: string; studentId: number; schoolId: number };
+
+/** Every attendance mark of one or more students (all months), by student then date. */
+export async function marksOf(studentIds: number | number[]): Promise<TestMark[]> {
+  const ids = Array.isArray(studentIds) ? studentIds : [studentIds];
+  const rows = await sys((tx) => tx.attendanceMonth.findMany({ where: { studentId: { in: ids } } }));
+  const out: TestMark[] = [];
+  for (const r of rows) for (const [day, m] of decodeMonth(r.daysData, r.daysMeta)) out.push({ ...m, date: dateOf(r.month, day), studentId: r.studentId, schoolId: r.schoolId });
+  return out.sort((a, b) => a.studentId - b.studentId || a.date.localeCompare(b.date));
+}
+
+/** One student's mark on one day (YYYY-MM-DD), or null. */
+export async function markOn(studentId: number, date: string): Promise<TestMark | null> {
+  return (await marksOf(studentId)).find((m) => m.date === date) ?? null;
+}
+
+/** Writes a mark directly (test setup). */
+export function putMark(schoolId: number, studentId: number, date: string, status: MarkStatus, source: MarkSource, markedAt = new Date()) {
+  return sys((tx) => writeMark(tx, schoolId, studentId, date, { status, source, markedAt, markedById: null }));
+}
+
 /** Removes ALL e2e test data (and only that). */
 export async function cleanup() {
   await db.$transaction(
@@ -314,7 +340,7 @@ export async function cleanup() {
       await tx.$executeRawUnsafe(`DELETE FROM payment_submissions WHERE request_id IN ${requests} OR school_id IN ${schools}`);
       await tx.$executeRawUnsafe(`DELETE FROM subscription_requests WHERE id IN ${requests}`);
       await tx.$executeRawUnsafe(`DELETE FROM contact_messages WHERE id IN ${messages}`);
-      for (const t of ["attendance_days", "scan_events", "counter_devices", "notification_reads", "attendance", "student_photos", "students", "school_settings", "class_groups", "payments", "subscriptions"]) {
+      for (const t of ["attendance_days", "scan_events", "counter_devices", "notification_reads", "attendance_months", "student_photos", "students", "school_settings", "class_groups", "payments", "subscriptions"]) {
         const exists = await tx.$queryRawUnsafe<{ e: boolean }[]>(`SELECT to_regclass('${t}') IS NOT NULL AS e`);
         if (exists[0].e) await tx.$executeRawUnsafe(`DELETE FROM ${t} WHERE school_id IN ${schools}`);
       }

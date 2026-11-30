@@ -1,9 +1,10 @@
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import type { Tx } from "@/lib/db";
-import { dateOnlyToDb, daysOfMonth, dbToDateOnly, shiftMonth, weekday } from "@/lib/dates";
+import { daysOfMonth, weekday } from "@/lib/dates";
+import { dateOf, monthMarks, presentPerDay, toMark, type Mark } from "@/lib/attendance-store";
 
-export type Mark = "P" | "A";
+export type { Mark };
 
 export type RegisterFilters = {
   month: string; // YYYY-MM
@@ -44,13 +45,15 @@ export function studentWhere(f: RegisterFilters): Prisma.StudentWhereInput {
   };
 }
 
-/** Loads one month of the register. `page` = null loads every matching student (for export). */
-export async function loadRegister(tx: Tx, f: RegisterFilters, today: string, page: { skip: number; take: number } | null): Promise<Register> {
-  const from = dateOnlyToDb(`${f.month}-01`);
-  const to = dateOnlyToDb(`${shiftMonth(f.month, 1)}-01`);
-  const where = studentWhere(f);
+/**
+ * Loads one month of the register (one attendance row per student for the
+ * month). `page` = null loads every matching student (for export).
+ */
+export async function loadRegister(tx: Tx, schoolId: number, f: RegisterFilters, today: string, page: { skip: number; take: number } | null): Promise<Register> {
+  const where = { schoolId, ...studentWhere(f) };
+  const monthDays = daysOfMonth(f.month);
 
-  const [total, students, schoolDayRows] = await Promise.all([
+  const [total, students, presentDays] = await Promise.all([
     tx.student.count({ where }),
     tx.student.findMany({
       where,
@@ -58,18 +61,16 @@ export async function loadRegister(tx: Tx, f: RegisterFilters, today: string, pa
       ...(page ?? {}),
       select: { id: true, fullName: true, studentCode: true, status: true, classGroup: { select: { name: true } } },
     }),
-    tx.attendance.groupBy({ by: ["date"], where: { date: { gte: from, lt: to }, status: "PRESENT" } }),
+    presentPerDay(tx, schoolId, monthDays[0], monthDays[monthDays.length - 1]),
   ]);
+  const marks = await monthMarks(
+    tx,
+    schoolId,
+    f.month,
+    students.map((s) => s.id),
+  );
 
-  const ids = students.map((s) => s.id);
-  const records = ids.length
-    ? await tx.attendance.findMany({
-        where: { studentId: { in: ids }, date: { gte: from, lt: to } },
-        select: { studentId: true, date: true, status: true },
-      })
-    : [];
-
-  const days = daysOfMonth(f.month).map((date) => ({
+  const days = monthDays.map((date) => ({
     date,
     day: Number(date.slice(8)),
     weekday: WEEKDAY[weekday(date)],
@@ -80,12 +81,14 @@ export async function loadRegister(tx: Tx, f: RegisterFilters, today: string, pa
 
   const byStudent = new Map<number, Record<string, Mark>>();
   const dayTotals: Record<string, number> = {};
-  for (const r of records) {
-    const d = dbToDateOnly(r.date);
-    const m = byStudent.get(r.studentId) ?? {};
-    m[d] = r.status === "PRESENT" ? "P" : "A";
-    byStudent.set(r.studentId, m);
-    if (r.status === "PRESENT") dayTotals[d] = (dayTotals[d] ?? 0) + 1;
+  for (const [studentId, month] of marks) {
+    const m: Record<string, Mark> = {};
+    for (const [day, mark] of month) {
+      const d = dateOf(f.month, day);
+      m[d] = toMark(mark.status);
+      if (mark.status === "PRESENT") dayTotals[d] = (dayTotals[d] ?? 0) + 1;
+    }
+    byStudent.set(studentId, m);
   }
 
   const rows = students.map((s) => {
@@ -103,5 +106,5 @@ export async function loadRegister(tx: Tx, f: RegisterFilters, today: string, pa
     };
   });
 
-  return { days, rows, total, dayTotals, schoolDays: schoolDayRows.filter((r) => dbToDateOnly(r.date) <= today).length };
+  return { days, rows, total, dayTotals, schoolDays: [...presentDays.keys()].filter((d) => d <= today).length };
 }

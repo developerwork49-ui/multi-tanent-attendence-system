@@ -1,8 +1,10 @@
 import "server-only";
 import type { Tx } from "@/lib/db";
-import { dateOnlyToDb, timeInZone, todayInZone } from "@/lib/dates";
+import { timeInZone, todayInZone } from "@/lib/dates";
 import { windowState } from "@/lib/attendance-window";
 import { getSchedule } from "@/lib/school-settings";
+import { addMarkIfEmpty, readMark, writeMark } from "@/lib/attendance-store";
+import { attendanceBlockedMessage, planAccess } from "@/lib/plan-access";
 import type { ScanResult } from "@/lib/scan-types";
 
 /*
@@ -10,16 +12,18 @@ import type { ScanResult } from "@/lib/scan-types";
  * the counter). Shared by the School Admin scanner and the Counter Portal
  * so both follow exactly the same rules:
  *
+ * - the school's subscription must be current (expired = no attendance),
  * - the school's attendance window (refused before the start, after
  *   end + grace, and on non-school days),
- * - one attendance per student per day (the database key makes a second
- *   arrival a harmless "already marked", even at the same moment),
+ * - one attendance per student per day (a day holds one mark in the
+ *   month row, so a second arrival is a harmless "already marked", even
+ *   at the same moment),
  * - an arrival turns an earlier ABSENT mark into PRESENT (but a manual
  *   ABSENT made after the arrival time stands - see "conflict"),
  * - the earliest arrival time of the day is kept.
  *
- * Runs inside the caller's scope (school admin or counter): Row-Level
- * Security limits every lookup to that school.
+ * Runs inside the caller's scope (school admin or counter); every lookup
+ * names the school explicitly as well as being limited by Row-Level Security.
  */
 export async function markArrival(
   tx: Tx,
@@ -32,31 +36,37 @@ export async function markArrival(
     markedById: number | null;
     /** When the student arrived (defaults to now). */
     at?: Date;
+    /** Who sees the "subscription not active" message. */
+    who?: "admin" | "counter";
   },
 ): Promise<ScanResult> {
   const at = opts.at ?? new Date();
+  const access = await planAccess(tx, opts.schoolId);
+  if (!access.active) return { kind: "suspended", message: attendanceBlockedMessage(access, opts.who ?? "admin") };
+
   const w = windowState(await getSchedule(tx, opts.schoolId), opts.timezone, at);
   if (w.kind === "before") return { kind: "early", message: `Attendance opens at ${w.opensAt}.` };
   if (w.kind === "closed") return { kind: "closed", message: `Attendance for today closed at ${w.closedAt}. The office can mark late arrivals in the register.` };
   if (w.kind === "dayoff") return { kind: "dayoff", message: "Today is not a school day in your attendance settings." };
 
-  const s = await tx.student.findUnique({
-    where: "qrToken" in opts.by ? { qrToken: opts.by.qrToken } : { id: opts.by.studentId },
+  const s = await tx.student.findFirst({
+    where: { schoolId: opts.schoolId, ...("qrToken" in opts.by ? { qrToken: opts.by.qrToken } : { id: opts.by.studentId }) },
     select: { id: true, fullName: true, studentCode: true, status: true, photoKey: true, classGroup: { select: { name: true } } },
   });
   if (!s) return { kind: "unknown" };
   const student = { id: s.id, fullName: s.fullName, studentCode: s.studentCode, photoKey: s.photoKey, className: s.classGroup?.name ?? null };
   if (s.status !== "ACTIVE") return { kind: "inactive", student };
 
-  const date = dateOnlyToDb(todayInZone(opts.timezone, at));
-  const inserted = await tx.$queryRaw<{ marked_at: Date }[]>`
-    INSERT INTO attendance (student_id, date, school_id, status, source, marked_at, marked_by_id)
-    VALUES (${s.id}, ${date}::date, ${opts.schoolId}, 'PRESENT'::attendance_status, ${opts.source}::attendance_source, ${at}, ${opts.markedById})
-    ON CONFLICT (student_id, date) DO NOTHING
-    RETURNING marked_at`;
-  if (inserted.length) return { kind: "ok", student, time: timeInZone(inserted[0].marked_at, opts.timezone) };
+  const date = todayInZone(opts.timezone, at);
+  const arrival = { status: "PRESENT" as const, source: opts.source, markedAt: at, markedById: opts.markedById };
+  if (await addMarkIfEmpty(tx, opts.schoolId, s.id, date, arrival)) return { kind: "ok", student, time: timeInZone(at, opts.timezone) };
 
-  const existing = await tx.attendance.findUniqueOrThrow({ where: { studentId_date: { studentId: s.id, date } } });
+  // The day already has a mark (the month row is now locked by us).
+  const existing = await readMark(tx, opts.schoolId, s.id, date);
+  if (!existing) {
+    await writeMark(tx, opts.schoolId, s.id, date, arrival);
+    return { kind: "ok", student, time: timeInZone(at, opts.timezone) };
+  }
   if (existing.status === "ABSENT") {
     // A staff member marked this student absent AFTER the arrival happened
     // (possible when an offline counter syncs late): the newer, human
@@ -69,15 +79,12 @@ export async function markArrival(
       };
     }
     // Marked absent earlier (by hand or automatically), but the student has now arrived.
-    const updated = await tx.attendance.update({
-      where: { studentId_date: { studentId: s.id, date } },
-      data: { status: "PRESENT", source: opts.source, markedAt: at, markedById: opts.markedById },
-    });
-    return { kind: "ok", student, time: timeInZone(updated.markedAt, opts.timezone) };
+    await writeMark(tx, opts.schoolId, s.id, date, arrival);
+    return { kind: "ok", student, time: timeInZone(at, opts.timezone) };
   }
-  if (existing.markedAt > at) {
+  if (existing.markedAt.getTime() > at.getTime() + 999) {
     // An earlier arrival reached us late (offline counter): keep the earliest time.
-    await tx.attendance.update({ where: { studentId_date: { studentId: s.id, date } }, data: { markedAt: at } });
+    await writeMark(tx, opts.schoolId, s.id, date, { ...existing, markedAt: at });
     return { kind: "duplicate", student, time: timeInZone(at, opts.timezone) };
   }
   return { kind: "duplicate", student, time: timeInZone(existing.markedAt, opts.timezone) };

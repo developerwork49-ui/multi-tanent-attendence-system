@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
-import { Client, Form, makeSchool, sys, uid } from "./lib";
+import { Client, Form, makeSchool, marksOf, putMark, sys, uid } from "./lib";
 import { newQrToken, qrPayload, tokenFromScan } from "../../src/lib/students";
 import { todayInZone } from "../../src/lib/dates";
 import type { ScanResult } from "../../src/app/school/scan/types";
@@ -57,9 +57,9 @@ test("QR cards and scanning (Phases 8 + 9)", async (t) => {
     assert.equal(r1.kind, "ok");
     const r2 = await scan(a, qrPayload(s.qrToken));
     assert.equal(r2.kind, "duplicate");
-    const rows = await sys((tx) => tx.attendance.findMany({ where: { studentId: s.id } }));
+    const rows = await marksOf(s.id);
     assert.equal(rows.length, 1);
-    assert.equal(rows[0].date.toISOString().slice(0, 10), todayInZone("Asia/Karachi"));
+    assert.equal(rows[0].date, todayInZone("Asia/Karachi"));
     assert.equal(rows[0].source, "QR_SCAN");
     // Bare token (handheld scanner without prefix) also works.
     const s2 = await student(school.id);
@@ -71,7 +71,7 @@ test("QR cards and scanning (Phases 8 + 9)", async (t) => {
     const results = await Promise.all(Array.from({ length: 5 }, () => scan(a, qrPayload(s.qrToken))));
     assert.equal(results.filter((r) => r.kind === "ok").length, 1);
     assert.equal(results.filter((r) => r.kind === "duplicate").length, 4);
-    assert.equal(await sys((tx) => tx.attendance.count({ where: { studentId: s.id } })), 1);
+    assert.equal((await marksOf(s.id)).length, 1);
   });
 
   await t.test("inactive student, unknown and foreign codes are refused", async () => {
@@ -79,7 +79,7 @@ test("QR cards and scanning (Phases 8 + 9)", async (t) => {
     assert.equal((await scan(a, qrPayload(off.qrToken))).kind, "inactive");
     assert.equal((await scan(a, qrPayload(newQrToken()))).kind, "unknown");
     assert.equal((await scan(a, "hello world")).kind, "invalid");
-    assert.equal(await sys((tx) => tx.attendance.count({ where: { studentId: off.id } })), 0);
+    assert.equal((await marksOf(off.id)).length, 0);
   });
 
   await t.test("a card from another school is unknown here", async () => {
@@ -88,7 +88,7 @@ test("QR cards and scanning (Phases 8 + 9)", async (t) => {
     const r = await scan(a, qrPayload(foreign.qrToken));
     assert.equal(r.kind, "unknown");
     assert.ok(!JSON.stringify(r).includes(foreign.fullName), "no data about the other school's student");
-    assert.equal(await sys((tx) => tx.attendance.count({ where: { studentId: foreign.id } })), 0);
+    assert.equal((await marksOf(foreign.id)).length, 0);
   });
 
   await t.test("a replaced (lost) card stops working", async () => {
@@ -101,11 +101,9 @@ test("QR cards and scanning (Phases 8 + 9)", async (t) => {
 
   await t.test("scan after being marked absent turns it into present", async () => {
     const s = await student(school.id);
-    await sys((tx) =>
-      tx.attendance.create({ data: { studentId: s.id, schoolId: school.id, date: new Date(`${todayInZone("Asia/Karachi")}T00:00:00Z`), status: "ABSENT", source: "MANUAL" } }),
-    );
+    await putMark(school.id, s.id, todayInZone("Asia/Karachi"), "ABSENT", "MANUAL", new Date(Date.now() - 5000));
     assert.equal((await scan(a, qrPayload(s.qrToken))).kind, "ok");
-    const row = await sys((tx) => tx.attendance.findFirstOrThrow({ where: { studentId: s.id } }));
+    const [row] = await marksOf(s.id);
     assert.equal(row.status, "PRESENT");
   });
 
@@ -116,8 +114,8 @@ test("QR cards and scanning (Phases 8 + 9)", async (t) => {
       await c.login(sch.admin.email, sch.admin.password);
       const s = await student(sch.id);
       assert.equal((await scan(c, qrPayload(s.qrToken))).kind, "ok");
-      const row = await sys((tx) => tx.attendance.findFirstOrThrow({ where: { studentId: s.id } }));
-      assert.equal(row.date.toISOString().slice(0, 10), todayInZone(tz), tz);
+      const [row] = await marksOf(s.id);
+      assert.equal(row.date, todayInZone(tz), tz);
     }
   });
 
@@ -130,6 +128,6 @@ test("QR cards and scanning (Phases 8 + 9)", async (t) => {
     const s = await student(school.id);
     const r = await c.action("/school/scan", "scanQr", [qrPayload(s.qrToken)]);
     assert.notEqual((r.result as ScanResult | undefined)?.kind, "ok");
-    assert.equal(await sys((tx) => tx.attendance.count({ where: { studentId: s.id } })), 0);
+    assert.equal((await marksOf(s.id)).length, 0);
   });
 });

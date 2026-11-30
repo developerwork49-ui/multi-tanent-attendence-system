@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { Client, Form, PLAN_PREFIX, makeSchool, makeSuperAdmin, sys, testEmail, testPassword, uid } from "./lib";
+import { Client, Form, PLAN_PREFIX, makeSchool, makeSuperAdmin, marksOf, putMark, sys, testEmail, testPassword, uid } from "./lib";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const tomorrowPlus = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
@@ -294,12 +294,15 @@ test("plan upgrades from the School Admin portal keep all data (Phase 16)", asyn
   await head.login(school.admin.email, school.admin.password);
 
   // Some existing data that must survive the upgrade.
-  await sys(async (tx) => {
+  const kids = await sys(async (tx) => {
+    const ids: number[] = [];
     for (let i = 0; i < 3; i++) {
       const s = await tx.student.create({ data: { schoolId: school.id, studentCode: `U-${i}`, fullName: `Upgrade Kid ${i}`, qrToken: randomBytes(16).toString("base64url") } });
-      await tx.attendance.create({ data: { schoolId: school.id, studentId: s.id, date: new Date(`${today()}T00:00:00Z`), status: "PRESENT", source: "QR_SCAN" } });
+      ids.push(s.id);
     }
+    return ids;
   });
+  for (const id of kids) await putMark(school.id, id, today(), "PRESENT", "QR_SCAN");
   const before = await sys((tx) => tx.subscription.findFirstOrThrow({ where: { schoolId: school.id, status: "ACTIVE" } }));
   let requestId = 0;
 
@@ -376,7 +379,7 @@ test("plan upgrades from the School Admin portal keep all data (Phase 16)", asyn
     const after = await sys((tx) => tx.school.findUniqueOrThrow({ where: { id: school.id } }));
     assert.equal(after.storageQuotaOverrideBytes, null, "custom quota removed so the plan limit applies");
     assert.equal(await sys((tx) => tx.student.count({ where: { schoolId: school.id } })), 3);
-    assert.equal(await sys((tx) => tx.attendance.count({ where: { schoolId: school.id } })), 3);
+    assert.equal((await marksOf(kids)).length, 3);
     assert.ok(await sys((tx) => tx.notification.findFirst({ where: { schoolId: school.id, title: { startsWith: "Your plan is now" } } })));
     const page = await head.get("/school/plan");
     assert.match(page.text, /3 of 500 active/);

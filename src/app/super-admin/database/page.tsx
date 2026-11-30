@@ -49,7 +49,7 @@ async function Content() {
           .map((s) => {
             const u = usage.get(s.id);
             const rows = (t: string) => u?.tables.find((x) => x.name === t)?.rows ?? 0;
-            return { schoolId: s.id, name: s.name, status: s.status, students: rows("students"), attendance: rows("attendance"), photoBytes: u?.photos ?? 0, bytes: u?.total ?? 0 };
+            return { schoolId: s.id, name: s.name, status: s.status, students: rows("students"), attendance: rows("attendance_months"), photoBytes: u?.photos ?? 0, bytes: u?.total ?? 0 };
           })
           .sort((a, b) => b.bytes - a.bytes),
         platformBytes: breakdown.platform,
@@ -153,7 +153,7 @@ async function Content() {
                   <tr className={theadRow}>
                     <th scope="col" className={th}>School</th>
                     <th scope="col" className={`${th} text-right`}>Students</th>
-                    <th scope="col" className={`${th} text-right`}>Attendance rows</th>
+                    <th scope="col" className={`${th} text-right`}>Attendance rows (student-months)</th>
                     <th scope="col" className={`${th} text-right`}>Photos</th>
                     <th scope="col" className={`${th} text-right`}>Size</th>
                   </tr>

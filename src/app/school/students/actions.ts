@@ -214,10 +214,10 @@ export async function deleteStudent(_prev: FormState, formData: FormData): Promi
   const result = await schoolDb(user, async (tx) => {
     const s = await tx.student.findUnique({
       where: { id: studentId },
-      select: { studentCode: true, fullName: true, _count: { select: { attendance: true } } },
+      select: { studentCode: true, fullName: true, _count: { select: { attendanceMonths: true } } },
     });
     if (!s) return "missing" as const;
-    if (s._count.attendance > 0) return "history" as const;
+    if (s._count.attendanceMonths > 0) return "history" as const;
     await tx.studentPhoto.deleteMany({ where: { studentId } });
     await tx.student.delete({ where: { id: studentId } });
     await insertAudit(tx, {

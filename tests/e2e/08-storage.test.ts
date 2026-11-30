@@ -80,8 +80,19 @@ test("storage and quotas (Phase 11)", async (t) => {
     const a = new Client();
     await a.login(s.admin.email, s.admin.password);
     assert.match((await a.get("/school")).text, /no active subscription/i);
+    assert.match((await a.get("/school")).text, /Your subscription expired on/);
     const add = await a.action("/school/students/new", "createStudent", [undefined, new Form({ studentCode: "EXP", fullName: "Expired Plan", classGroupId: "" })]);
-    assert.match(JSON.stringify(add.result), /no active subscription/);
+    assert.match(JSON.stringify(add.result), /subscription has expired/);
+    // Attendance is paused too: scanner, register, and the plan page offers renewal.
+    const kidRow = await sys((tx) => tx.student.create({ data: { schoolId: s.id, studentCode: `EXP-${uid()}`, fullName: "Expired Kid", qrToken: newQrToken() } }));
+    const scan = await a.action<{ kind: string }>("/school/scan", "scanQr", [qrPayload(kidRow.qrToken)]);
+    assert.equal(scan.result.kind, "suspended");
+    const today = new Date().toISOString().slice(0, 10);
+    const set = await a.action<{ ok: boolean; error?: string }>("/school/attendance", "setAttendance", [kidRow.id, today, "ABSENT"]);
+    assert.equal(set.result.ok, false);
+    assert.match(set.result.error ?? "", /expired/);
+    assert.equal(await sys((tx) => tx.attendanceMonth.count({ where: { studentId: kidRow.id } })), 0);
+    assert.match((await a.get("/school/plan")).text, /Renew subscription/);
     assert.match((await c.get("/super-admin")).text, /Subscription ended/);
   });
 

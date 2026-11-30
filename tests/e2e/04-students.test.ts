@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Client, Form, makeSchool, sys, uid } from "./lib";
+import { Client, Form, makeSchool, putMark, sys, uid } from "./lib";
 
 const JPEG = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9])], { type: "image/jpeg" });
 
@@ -107,7 +107,7 @@ test("students and classes (Phase 6)", async (t) => {
   });
 
   await t.test("delete: only without attendance history", async () => {
-    await sys((tx) => tx.attendance.create({ data: { studentId, schoolId: school.id, date: new Date("2026-01-05"), status: "PRESENT", source: "MANUAL" } }));
+    await putMark(school.id, studentId, "2026-01-05", "PRESENT", "MANUAL");
     const refused = await a.action(`/school/students/${studentId}`, "deleteStudent", [undefined, new Form({ studentId: String(studentId) })]);
     assert.match(JSON.stringify(refused.result), /Deactivate them instead/);
     const temp = await a.action("/school/students/new", "createStudent", [undefined, new Form({ studentCode: `T-${uid()}`, fullName: "Temp Kid", classGroupId: "" })]);

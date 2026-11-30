@@ -22,8 +22,9 @@ import { isCurrent } from "@/lib/billing";
  *
  * Quota = the school's custom quota (set by the Super Admin), otherwise
  * the storage limit of its CURRENT subscription. No current subscription
- * and no custom quota => no room for new data (but existing data and
- * attendance keep working).
+ * and no custom quota => no room for new data. (Without a current
+ * subscription attendance is paused too - but by lib/plan-access, not by
+ * the quota.)
  *
  * Attendance is never blocked by the quota: a school must always be able
  * to take attendance. The quota blocks NEW students, imports and photos.
@@ -49,7 +50,7 @@ export type Usage = UsagePart & {
 /** Where each school table is counted. */
 const AREA: Record<string, "students" | "attendance" | "photos"> = {
   students: "students",
-  attendance: "attendance",
+  attendance_months: "attendance",
   attendance_days: "attendance",
   scan_events: "attendance",
   counter_devices: "attendance",

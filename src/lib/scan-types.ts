@@ -24,4 +24,6 @@ export type ScanResult =
   /** A late-synced offline scan older than a manual "absent" made afterwards: the staff decision stands. */
   | { kind: "conflict"; student: ScannedStudent; message: string }
   /** An offline scan too old to count (see counter sync). */
-  | { kind: "expired"; message: string };
+  | { kind: "expired"; message: string }
+  /** The school's subscription is not active: attendance can't be marked. */
+  | { kind: "suspended"; message: string };

@@ -86,24 +86,6 @@ enum StudentStatus {
   @@map("student_status")
 }
 
-enum AttendanceStatus {
-  PRESENT
-  ABSENT
-
-  @@map("attendance_status")
-}
-
-enum AttendanceSource {
-  QR_SCAN
-  MANUAL
-  /// "Not scanned" absent from closing the day (finalization or the bulk
-  /// action). A scan made inside the window always replaces it, even when
-  /// an offline counter delivers it later.
-  AUTO
-
-  @@map("attendance_source")
-}
-
 // ---------------------------------------------------------------------
 //  Platform level (managed by the Super Admin)
 // ---------------------------------------------------------------------
@@ -137,7 +119,7 @@ model School {
   payments           Payment[]
   classGroups        ClassGroup[]
   students           Student[]
-  attendance         Attendance[]
+  attendanceMonths   AttendanceMonth[]
   auditLogs          AuditLog[]
   studentPhotos      StudentPhoto[]
   notifications      Notification[]
@@ -178,7 +160,6 @@ model User {
 
   school            School?               @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   recordedPayments  Payment[]
-  markedAttendance  Attendance[]
   sentNotifications Notification[]
   notificationReads NotificationRead[]
   auditLogs         AuditLog[]
@@ -357,9 +338,9 @@ model Student {
 
   school     School        @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   /// Composite link: the class must belong to the SAME school.
-  classGroup ClassGroup?   @relation(fields: [schoolId, classGroupId], references: [schoolId, id], onDelete: Restrict)
-  attendance Attendance[]
-  photo      StudentPhoto?
+  classGroup       ClassGroup?       @relation(fields: [schoolId, classGroupId], references: [schoolId, id], onDelete: Restrict)
+  attendanceMonths AttendanceMonth[]
+  photo            StudentPhoto?
 
   @@unique([schoolId, studentCode])
   @@unique([schoolId, id])
@@ -392,30 +373,37 @@ model StudentPhoto {
   @@map("student_photos")
 }
 
-/// One row per student per day (MVP rule: one attendance per day).
-/// This will be the largest table, so it is kept deliberately compact:
-/// no separate id column - the (student_id, date) pair is the key, which
-/// also prevents duplicate attendance for the same day.
-model Attendance {
-  studentId  Int              @map("student_id")
-  /// The school-local calendar date the attendance belongs to.
-  date       DateTime         @db.Date
-  schoolId   Int              @map("school_id")
-  status     AttendanceStatus
-  source     AttendanceSource
-  /// Exact moment it was recorded.
-  markedAt   DateTime         @default(now()) @map("marked_at") @db.Timestamptz(3)
-  /// Admin who marked/changed it manually (null for QR scans).
-  markedById Int?             @map("marked_by_id")
+/// Attendance, stored by MONTH: one row per student per month (about 12
+/// rows a year per student instead of one row per school day).
+///
+///   days_data  day of month -> "P" (present) or "A" (absent)
+///              e.g. {"1": "P", "2": "A", "4": "P"}; a missing day = not marked
+///   days_meta  day of month -> [marked at (Unix seconds), how, who]
+///              how: "qr" (card scan), "manual" (by hand / found by search),
+///                   "auto" (not scanned: absent from closing the day - a scan
+///                   made inside the window still replaces it later)
+///              who: user id of the staff member (optional)
+///              e.g. {"1": [1764567600, "qr"], "2": [1764654000, "manual", 7]}
+///
+/// The (student_id, month) key prevents a second row for the same month,
+/// and a JSON object can hold only one mark per day. CHECK constraints in
+/// the migration keep the month and the day keys/values valid. All reads
+/// and writes go through src/lib/attendance-store.ts.
+model AttendanceMonth {
+  studentId Int    @map("student_id")
+  /// School-local calendar month, "YYYY-MM".
+  month     String @db.VarChar(7)
+  schoolId  Int    @map("school_id")
+  daysData  Json   @default("{}") @map("days_data")
+  daysMeta  Json   @default("{}") @map("days_meta")
 
   /// Composite link: the student must belong to the SAME school.
-  student  Student @relation(fields: [schoolId, studentId], references: [schoolId, id], onDelete: Restrict)
-  school   School  @relation(fields: [schoolId], references: [id], onDelete: Restrict)
-  markedBy User?   @relation(fields: [markedById], references: [id], onDelete: SetNull)
+  student Student @relation(fields: [schoolId, studentId], references: [schoolId, id], onDelete: Restrict)
+  school  School  @relation(fields: [schoolId], references: [id], onDelete: Restrict)
 
-  @@id([studentId, date])
-  @@index([schoolId, date])
-  @@map("attendance")
+  @@id([studentId, month])
+  @@index([schoolId, month])
+  @@map("attendance_months")
 }
 
 /// A school day that was closed: students without a mark were marked

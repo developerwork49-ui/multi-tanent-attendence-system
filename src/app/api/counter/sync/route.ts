@@ -1,5 +1,6 @@
 import { counterApi, json } from "@/lib/counter-api";
 import { DeviceConflict, syncBody, syncCounter } from "@/lib/counter-sync";
+import { PlanInactiveError } from "@/lib/plan-access";
 
 /**
  * Receives a batch of arrivals saved on a counter device (online or
@@ -22,6 +23,8 @@ export async function POST(req: Request) {
     return json({ ok: true, ...(await syncCounter(auth.user, parsed.data)) });
   } catch (error) {
     if (error instanceof DeviceConflict) return json({ ok: false, error: "device-conflict" }, 409);
+    // Subscription not active: nothing is marked and the device keeps its scans.
+    if (error instanceof PlanInactiveError) return json({ ok: false, error: error.message, code: "subscription-inactive" }, 402);
     throw error;
   }
 }

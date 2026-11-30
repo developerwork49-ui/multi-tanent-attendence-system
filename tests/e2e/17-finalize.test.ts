@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { Client, Form, makeSchool, sys, testEmail, testPassword, uid } from "./lib";
+import { Client, Form, makeSchool, markOn, putMark, sys, testEmail, testPassword, uid } from "./lib";
 import { newQrToken, qrPayload } from "../../src/lib/students";
 import { addDays, dateOnlyToDb, startOfDayInZone, todayInZone } from "../../src/lib/dates";
 import { minuteInZone } from "../../src/lib/attendance-window";
@@ -43,7 +43,7 @@ async function setup() {
 }
 
 const dayRow = (schoolId: number, date = yesterday()) => sys((tx) => tx.attendanceDay.findUnique({ where: { schoolId_date: { schoolId, date: dateOnlyToDb(date) } } }));
-const mark = (studentId: number, date = yesterday()) => sys((tx) => tx.attendance.findUnique({ where: { studentId_date: { studentId, date: dateOnlyToDb(date) } } }));
+const mark = (studentId: number, date = yesterday()) => markOn(studentId, date);
 
 test("Closing days: sync-aware absent finalization (Phase 21)", async (t) => {
   await t.test("a day waits for every counter computer, then closes by itself", async () => {
@@ -86,7 +86,7 @@ test("Closing days: sync-aware absent finalization (Phase 21)", async (t) => {
   await t.test("reopen removes only automatic absents; closing by hand works again", async () => {
     const { school, admin, sync } = await setup();
     const [p, a, manual] = [await student(school.id), await student(school.id), await student(school.id)];
-    await sys((tx) => tx.attendance.create({ data: { studentId: manual.id, schoolId: school.id, date: dateOnlyToDb(yesterday()), status: "ABSENT", source: "MANUAL" } }));
+    await putMark(school.id, manual.id, yesterday(), "ABSENT", "MANUAL");
     await sync(randomUUID(), [{ type: "arrive", studentId: p.id, at: noonYesterday() }]);
     await admin.get("/school/attendance");
     assert.equal((await mark(a.id))?.source, "AUTO");

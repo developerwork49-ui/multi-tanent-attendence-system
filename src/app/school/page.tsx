@@ -7,13 +7,14 @@ import { autoFinalize } from "@/lib/finalize";
 import { percent } from "@/lib/format";
 import { saveUsageIfStale, storageStatus } from "@/lib/storage";
 import { isCurrent } from "@/lib/billing";
-import { addDays, dateOnlyLabel, dateOnlyToDb, dbToDateOnly, dtf, timeInZone, todayInZone, weekday } from "@/lib/dates";
+import { addDays, dateOnlyLabel, dateOnlyToDb, dtf, timeInZone, todayInZone, weekday } from "@/lib/dates";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { StudentPhoto } from "@/components/student-photo";
 import { StorageMeter, SubscriptionBadge } from "@/components/billing-ui";
 import { StorageNotice } from "@/components/storage-notice";
 import { StudentLimitNotice } from "@/components/student-limit-notice";
 import { studentCapacity } from "@/lib/student-limit";
+import { dayCounts, latestArrivals, presentPerDay } from "@/lib/attendance-store";
 import { ButtonLink, Card, CardHeader, EmptyState, MoreLink, PageHeader, Stat, StatGrid, formatDate, rowLink, BarChart } from "@/components/ui";
 
 export const metadata: Metadata = { title: "School dashboard" };
@@ -35,43 +36,42 @@ async function Dashboard() {
 
   // Close any recent day that is now safe to close (see lib/finalize).
   await schoolDb(user, (tx) => autoFinalize(tx, user.school.id, tz)).catch((e) => console.error("autoFinalize failed", e));
+  const schoolId = user.school.id;
   const d = await schoolDb(user, async (tx) => {
-    const [active, inactive, classes, todayRows, week, recent, storage, capacity, subscription, cached] = await Promise.all([
-      tx.student.count({ where: { status: "ACTIVE" } }),
-      tx.student.count({ where: { status: "INACTIVE" } }),
-      tx.classGroup.count({ where: { isActive: true } }),
-      tx.attendance.groupBy({ by: ["status"], where: { date: dateOnlyToDb(today) }, _count: { _all: true } }),
-      tx.attendance.groupBy({
-        by: ["date"],
-        where: { status: "PRESENT", date: { gte: dateOnlyToDb(weekStart), lte: dateOnlyToDb(today) } },
-        _count: { _all: true },
-      }),
-      tx.attendance.findMany({
-        where: { date: dateOnlyToDb(today), status: "PRESENT" },
-        orderBy: { markedAt: "desc" },
-        take: 8,
-        select: {
-          markedAt: true,
-          source: true,
-          student: { select: { id: true, fullName: true, photoKey: true, classGroup: { select: { name: true } } } },
-        },
-      }),
-      storageStatus(tx, user.school.id),
-      studentCapacity(tx, user.school.id),
+    const [active, inactive, classes, todayCounts, week, arrivals, storage, capacity, subscription, cached] = await Promise.all([
+      tx.student.count({ where: { schoolId, status: "ACTIVE" } }),
+      tx.student.count({ where: { schoolId, status: "INACTIVE" } }),
+      tx.classGroup.count({ where: { schoolId, isActive: true } }),
+      dayCounts(tx, schoolId, today),
+      presentPerDay(tx, schoolId, weekStart, today),
+      latestArrivals(tx, schoolId, today, 8),
+      storageStatus(tx, schoolId),
+      studentCapacity(tx, schoolId),
       tx.subscription.findFirst({
-        where: { status: { in: ["ACTIVE", "TRIAL"] } },
+        where: { schoolId, status: { in: ["ACTIVE", "TRIAL"] } },
         include: { plan: { select: { name: true } } },
       }),
-      tx.school.findUnique({ where: { id: user.school.id }, select: { storageCalculatedAt: true } }),
+      tx.school.findUnique({ where: { id: schoolId }, select: { storageCalculatedAt: true } }),
     ]);
-    return { active, inactive, classes, todayRows, week, recent, storage, capacity, subscription, cached };
+    const students = arrivals.length
+      ? await tx.student.findMany({
+          where: { schoolId, id: { in: arrivals.map((a) => a.studentId) } },
+          select: { id: true, fullName: true, photoKey: true, classGroup: { select: { name: true } } },
+        })
+      : [];
+    const byId = new Map(students.map((s) => [s.id, s]));
+    const recent = arrivals.flatMap((a) => {
+      const student = byId.get(a.studentId);
+      return student ? [{ markedAt: a.mark.markedAt, source: a.mark.source, student }] : [];
+    });
+    return { active, inactive, classes, todayCounts, week, recent, storage, capacity, subscription, cached };
   });
   // Keep the Super Admin's storage overview fresh (attendance grows every day).
   await saveUsageIfStale(user.school.id, d.cached?.storageCalculatedAt ?? null, d.storage.total);
 
-  const present = d.todayRows.find((r) => r.status === "PRESENT")?._count._all ?? 0;
+  const present = d.todayCounts.present;
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
-  const perDay = new Map(d.week.map((w) => [dbToDateOnly(w.date), w._count._all]));
+  const perDay = d.week;
   const max = Math.max(1, d.active, ...perDay.values());
   const sub = d.subscription && isCurrent(d.subscription) ? d.subscription : null;
 
@@ -109,8 +109,15 @@ async function Dashboard() {
           <Stat
             label="Active students"
             value={d.active.toLocaleString("en-US")}
-            hint={[d.capacity.limit !== null ? `of ${d.capacity.limit.toLocaleString("en-US")} allowed` : null, d.inactive ? `${d.inactive} inactive` : null].filter(Boolean).join(" · ") || undefined}
-            tone={d.capacity.level === "full" ? "bad" : d.capacity.level === "warning" ? "warning" : "neutral"}
+            hint={
+              [
+                d.capacity.level === "expired" ? "subscription not active" : d.capacity.limit !== null ? `of ${d.capacity.limit.toLocaleString("en-US")} allowed` : null,
+                d.inactive ? `${d.inactive} inactive` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ") || undefined
+            }
+            tone={d.capacity.level === "full" || d.capacity.level === "expired" ? "bad" : d.capacity.level === "warning" ? "warning" : "neutral"}
           />
           <Stat label="Classes" value={d.classes} />
         </StatGrid>
@@ -145,7 +152,12 @@ async function Dashboard() {
                     <p className="text-zinc-500">Valid until {formatDate(sub.endsAt, tz)}</p>
                   </>
                 ) : (
-                  <p className="text-zinc-500">No active subscription. Contact the platform administrator.</p>
+                  <p className="text-zinc-500">
+                    No active subscription: attendance and adding students are paused.{" "}
+                    <Link href="/school/plan" className="font-medium text-zinc-950 underline underline-offset-4">
+                      Renew subscription
+                    </Link>
+                  </p>
                 )}
               </div>
             </Card>

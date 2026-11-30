@@ -41,10 +41,11 @@ function stats(xs: number[]) {
 const fmt = (x: ReturnType<typeof stats>) => `n=${x.n}  avg ${x.avg.toFixed(0)} ms  p50 ${x.p50.toFixed(0)} ms  p95 ${x.p95.toFixed(0)} ms  max ${x.max.toFixed(0)} ms`;
 
 async function main() {
-  const { Client, sys, cleanup, db, testEmail, testPassword, uid } = await import("../tests/e2e/lib");
+  const { Client, sys, cleanup, db, testEmail, testPassword, uid, PLAN_PREFIX } = await import("../tests/e2e/lib");
   const { hashPassword } = await import("../src/lib/auth/password");
   const { newQrToken, qrPayload } = await import("../src/lib/students");
   const { addDays, dateOnlyToDb, startOfDayInZone, todayInZone } = await import("../src/lib/dates");
+  const { dayCounts } = await import("../src/lib/attendance-store");
   const TZ = "Asia/Karachi";
 
   console.log(`Load test against ${BASE}: ${STUDENTS} students, ${COUNTERS} counters\n`);
@@ -57,6 +58,11 @@ async function main() {
   const school = await sys(
     async (tx) => {
       const s = await tx.school.create({ data: { name: `Load test ${new Date().toISOString().slice(0, 16)}`, slug: `e2e-load-${uid()}`, timezone: TZ } });
+      // Attendance needs a current subscription.
+      const plan = await tx.plan.create({ data: { name: `${PLAN_PREFIX}load ${uid()}`, storageLimitBytes: BigInt(1024 ** 3), priceMinor: 0, currency: "PKR", billingPeriod: "MONTHLY" } });
+      await tx.subscription.create({
+        data: { schoolId: s.id, planId: plan.id, status: "ACTIVE", storageLimitBytes: plan.storageLimitBytes, priceMinor: 0, currency: "PKR", startsAt: new Date(Date.now() - 30 * 86400_000), endsAt: new Date(Date.now() + 30 * 86400_000) },
+      });
       await tx.user.createMany({
         data: [
           { role: "SCHOOL_ADMIN", schoolId: s.id, email: admin.email, fullName: "Load Admin", passwordHash: await hashPassword(admin.password) },
@@ -190,8 +196,8 @@ async function main() {
 
   // ---- Verify --------------------------------------------------------------------
   const check = await sys(async (tx) => ({
-    today: await tx.attendance.count({ where: { schoolId: school.id, date: dateOnlyToDb(todayInZone(TZ)), status: "PRESENT" } }),
-    yesterday: await tx.attendance.count({ where: { schoolId: school.id, date: dateOnlyToDb(yesterday), status: "PRESENT" } }),
+    today: (await dayCounts(tx, school.id, todayInZone(TZ))).present,
+    yesterday: (await dayCounts(tx, school.id, yesterday)).present,
     scanLog: await tx.scanEvent.count({ where: { schoolId: school.id } }),
     closedYesterday: (await tx.attendanceDay.findUnique({ where: { schoolId_date: { schoolId: school.id, date: dateOnlyToDb(yesterday) } } }))?.status ?? "open",
   }));

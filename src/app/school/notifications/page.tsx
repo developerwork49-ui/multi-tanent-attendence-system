@@ -47,7 +47,7 @@ async function Content() {
   const alerts: Alert[] = [];
   const current = sub && isCurrent(sub) ? sub : null;
   if (!current) {
-    alerts.push({ tone: "red", title: "No active subscription", detail: "Adding students, imports and photos is paused. Attendance still works." });
+    alerts.push({ tone: "red", title: "No active subscription", detail: "Attendance and adding students are paused until it is renewed under My plan." });
   } else {
     const left = daysLeft(current.endsAt);
     if (left <= 14)

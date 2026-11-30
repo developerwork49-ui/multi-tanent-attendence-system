@@ -61,7 +61,7 @@ async function Daily({ date, classParam }: { date: string; classParam: string })
   const { byClass, classes, missing } = await schoolDb(user, async (tx) => ({
     byClass: await dailyByClass(tx, user.school.id, date),
     classes: await tx.classGroup.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
-    missing: await missingOn(tx, date, classId),
+    missing: await missingOn(tx, user.school.id, date, classId),
   }));
   const name = new Map(classes.map((c) => [c.id, c.name]));
   const rows = [...byClass].sort((a, b) => (name.get(a.classGroupId ?? 0) ?? "~").localeCompare(name.get(b.classGroupId ?? 0) ?? "~"));

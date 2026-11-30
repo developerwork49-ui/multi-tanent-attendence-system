@@ -17,7 +17,7 @@ export async function GET(req: Request) {
   const sp = Object.fromEntries(new URL(req.url).searchParams);
   const today = todayInZone(user.school.timezone);
   const f = registerFilters(sp, today);
-  const reg = await schoolDb(user, (tx) => loadRegister(tx, f, today, null), { timeout: 60_000 });
+  const reg = await schoolDb(user, (tx) => loadRegister(tx, user.school.id, f, today, null), { timeout: 60_000 });
 
   const header = ["GR No.", "Full Name", "Class", "Status", ...reg.days.map((d) => d.date), "Present", "Absent", "Present %"];
   const lines = [header.map(cell).join(",")];

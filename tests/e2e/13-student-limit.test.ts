@@ -20,12 +20,12 @@ test("student limit per plan (Phase 17)", async (t) => {
     for (let i = 1; i <= 3; i++) assert.match((await add(`${prefix}-${i}`)).redirect ?? "", /\/school\/students\/\d+/);
     const fourth = await add(`${prefix}-4`);
     assert.match(JSON.stringify(fourth.result), /allows up to 3 active students and you already have 3/);
-    assert.match(JSON.stringify(fourth.result), /upgrade your plan under My plan/);
+    assert.match(JSON.stringify(fourth.result), /Plan limit reached\. Please upgrade to add more students\./);
     assert.equal(await sys((tx) => tx.student.count({ where: { schoolId: school.id } })), 3);
     const dash = await a.get("/school");
-    assert.match(dash.text, /Student limit reached/);
+    assert.match(dash.text, /Plan limit reached/);
     assert.match(dash.text, /of 3 allowed/);
-    assert.match((await a.get("/school/students")).text, /Student limit reached/);
+    assert.match((await a.get("/school/students")).text, /Plan limit reached/);
     assert.match((await a.get("/school/plan")).text, /3 of 3 active/);
   });
 
@@ -56,6 +56,7 @@ test("student limit per plan (Phase 17)", async (t) => {
     const preview = (await run("preview")).result;
     assert.equal(preview.data?.students.enough, false);
     assert.match(preview.data?.students.message ?? "", /only 1 more can be added \(you tried 2\)/);
+    assert.match(preview.data?.students.message ?? "", /^Plan limit reached\. Please upgrade to add more students\./);
     const commit = (await run("commit")).result;
     assert.match(commit.error ?? "", /only 1 more can be added/);
     assert.equal(await sys((tx) => tx.student.count({ where: { schoolId: school.id, studentCode: { startsWith: `${prefix}-I` } } })), 0, "nothing imported");

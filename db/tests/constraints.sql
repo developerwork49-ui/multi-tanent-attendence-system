@@ -82,19 +82,37 @@ SELECT pg_temp.expect_fail('Photo size must match its data',
 
 \echo '--- Tenant isolation (cross-school links) ---'
 SELECT pg_temp.expect_fail('Attendance for School B student filed under School A',
-  $q$INSERT INTO attendance (student_id, date, school_id, status, source) VALUES (9002, '2026-11-24', 9001, 'PRESENT', 'QR_SCAN')$q$);
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9002, '2026-11', 9001, '{"24": "P"}', '{}')$q$);
 SELECT pg_temp.expect_fail('School A student placed in School B class',
   $q$UPDATE students SET class_group_id = 9002 WHERE id = 9001$q$);
 -- (Both schools already have a class named 'Grade 1' in the sample data,
 --  which proves the same class name is allowed in different schools.)
 
-\echo '--- Attendance rules ---'
-SELECT pg_temp.expect_ok('First attendance of the day',
-  $q$INSERT INTO attendance (student_id, date, school_id, status, source) VALUES (9001, '2026-11-24', 9001, 'PRESENT', 'QR_SCAN')$q$);
-SELECT pg_temp.expect_fail('Duplicate attendance same student same day',
-  $q$INSERT INTO attendance (student_id, date, school_id, status, source) VALUES (9001, '2026-11-24', 9001, 'PRESENT', 'QR_SCAN')$q$);
-SELECT pg_temp.expect_ok('Same student, next day',
-  $q$INSERT INTO attendance (student_id, date, school_id, status, source) VALUES (9001, '2026-11-25', 9001, 'ABSENT', 'MANUAL')$q$);
+\echo '--- Attendance rules (one row per student per month, days in JSON) ---'
+SELECT pg_temp.expect_ok('First attendance of the month',
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9001, '2026-11', 9001, '{"24": "P"}', '{"24": [1764000000, "qr"]}')$q$);
+SELECT pg_temp.expect_fail('A second row for the same student and month',
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9001, '2026-11', 9001, '{"25": "A"}', '{}')$q$);
+SELECT pg_temp.expect_count('Same student, next day: added to the same month row',
+  $q$WITH u AS (UPDATE attendance_months SET days_data = days_data || '{"25": "A"}', days_meta = days_meta || '{"25": [1764090000, "manual"]}' WHERE student_id = 9001 AND month = '2026-11' RETURNING 1) SELECT count(*) FROM u$q$, 1);
+SELECT pg_temp.expect_count('One JSON object holds one mark per day',
+  $q$SELECT count(*) FROM attendance_months, jsonb_object_keys(days_data) WHERE student_id = 9001 AND month = '2026-11'$q$, 2);
+SELECT pg_temp.expect_fail('Month must be YYYY-MM (13th month)',
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9001, '2026-13', 9001, '{}', '{}')$q$);
+SELECT pg_temp.expect_fail('Month must be YYYY-MM (free text)',
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9001, 'Nov2026', 9001, '{}', '{}')$q$);
+SELECT pg_temp.expect_fail('Day 32 does not exist',
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9001, '2026-01', 9001, '{"32": "P"}', '{}')$q$);
+SELECT pg_temp.expect_fail('Day 0 does not exist',
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9001, '2026-01', 9001, '{"0": "P"}', '{}')$q$);
+SELECT pg_temp.expect_fail('Day keys are plain numbers (no leading zero)',
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9001, '2026-01', 9001, '{"05": "P"}', '{}')$q$);
+SELECT pg_temp.expect_fail('A mark is P or A only',
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9001, '2026-01', 9001, '{"5": "X"}', '{}')$q$);
+SELECT pg_temp.expect_fail('days_data must be a JSON object',
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9001, '2026-01', 9001, '["P"]', '{}')$q$);
+SELECT pg_temp.expect_fail('days_meta must be a JSON object',
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9001, '2026-01', 9001, '{}', '[]')$q$);
 SELECT pg_temp.expect_fail('Deleting a student who has attendance history',
   $q$DELETE FROM students WHERE id = 9001$q$);
 SELECT pg_temp.expect_fail('Deleting a school that has data',
@@ -171,7 +189,7 @@ INSERT INTO users (id, role, email, full_name, password_hash, updated_at)
 INSERT INTO users (id, role, school_id, email, full_name, password_hash, updated_at)
   VALUES (9200, 'SCHOOL_ADMIN', 9002, 'admin@b.com', 'Admin B', 'test-hash', now());
 INSERT INTO sessions (id, user_id, expires_at) VALUES (repeat('b', 64), 9100, now() + interval '1 day');
-INSERT INTO attendance (student_id, date, school_id, status, source) VALUES (9002, '2026-11-24', 9002, 'PRESENT', 'QR_SCAN');
+INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9002, '2026-11', 9002, '{"24": "P"}', '{"24": [1764000000, "qr"]}');
 INSERT INTO audit_logs (school_id, action) VALUES (9001, 'test.a'), (9002, 'test.b'), (NULL, 'test.platform');
 
 \echo '--- RLS: no identity declared (must see nothing) ---'
@@ -194,7 +212,8 @@ SELECT pg_temp.act_as('school_admin', '9001');
 SELECT pg_temp.expect_count('Sees only own school row',              'SELECT count(*) FROM schools', 1);
 SELECT pg_temp.expect_count('Sees only own students',                'SELECT count(*) FROM students', 1);
 SELECT pg_temp.expect_count('Cannot read School B student by id',    'SELECT count(*) FROM students WHERE id = 9002', 0);
-SELECT pg_temp.expect_count('Cannot see School B attendance',        'SELECT count(*) FROM attendance WHERE school_id = 9002', 0);
+SELECT pg_temp.expect_count('Cannot see School B attendance',        'SELECT count(*) FROM attendance_months WHERE school_id = 9002', 0);
+SELECT pg_temp.expect_count('Cannot read School B attendance by student', 'SELECT count(*) FROM attendance_months WHERE student_id = 9002', 0);
 SELECT pg_temp.expect_count('Sees only own student photos',          'SELECT count(*) FROM student_photos', 1);
 SELECT pg_temp.expect_count('Cannot read School B photo',            'SELECT count(*) FROM student_photos WHERE student_id = 9002', 0);
 SELECT pg_temp.expect_count('Deleting School B photo changes nothing',
@@ -209,19 +228,21 @@ SELECT pg_temp.expect_count('Audit log: sees only own school entries','SELECT co
 SELECT pg_temp.expect_ok('Can add a student to own school',
   $q$INSERT INTO students (school_id, student_code, full_name, qr_token, updated_at) VALUES (9001, 'A-100', 'New', 'tokenEEEEEEEEEEEEEEEEEE', now())$q$);
 SELECT pg_temp.expect_ok('Can mark own student''s attendance',
-  $q$INSERT INTO attendance (student_id, date, school_id, status, source) VALUES (9001, '2026-11-26', 9001, 'PRESENT', 'QR_SCAN')$q$);
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9001, '2026-10', 9001, '{"26": "P"}', '{"26": [1761400000, "qr"]}')$q$);
 SELECT pg_temp.expect_fail('Cannot add a student to School B',
   $q$INSERT INTO students (school_id, student_code, full_name, qr_token, updated_at) VALUES (9002, 'B-100', 'Evil', 'tokenFFFFFFFFFFFFFFFFFF', now())$q$);
 SELECT pg_temp.expect_fail('Cannot store a photo for School B',
   $q$INSERT INTO student_photos (student_id, school_id, content_type, bytes, data) VALUES (9002, 9002, 'image/png', 1, '\x89')$q$);
 SELECT pg_temp.expect_fail('Cannot mark School B attendance',
-  $q$INSERT INTO attendance (student_id, date, school_id, status, source) VALUES (9002, '2026-11-26', 9002, 'PRESENT', 'QR_SCAN')$q$);
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9002, '2026-10', 9002, '{"26": "P"}', '{}')$q$);
+SELECT pg_temp.expect_count('Cannot change School B attendance',
+  $q$WITH u AS (UPDATE attendance_months SET days_data = '{"24": "A"}' WHERE student_id = 9002 RETURNING 1) SELECT count(*) FROM u$q$, 0);
 SELECT pg_temp.expect_fail('Cannot move own student into School B',
   $q$UPDATE students SET school_id = 9002 WHERE id = 9001$q$);
 SELECT pg_temp.expect_count('Renaming a School B student changes nothing',
   $q$WITH u AS (UPDATE students SET full_name = 'Hacked' WHERE id = 9002 RETURNING 1) SELECT count(*) FROM u$q$, 0);
 SELECT pg_temp.expect_count('Deleting School B attendance changes nothing',
-  $q$WITH d AS (DELETE FROM attendance WHERE school_id = 9002 RETURNING 1) SELECT count(*) FROM d$q$, 0);
+  $q$WITH d AS (DELETE FROM attendance_months WHERE school_id = 9002 RETURNING 1) SELECT count(*) FROM d$q$, 0);
 SELECT pg_temp.expect_count('Cannot edit own school record (read-only)',
   $q$WITH u AS (UPDATE schools SET name = 'Renamed' WHERE id = 9001 RETURNING 1) SELECT count(*) FROM u$q$, 0);
 SELECT pg_temp.expect_count('Cannot extend own subscription',
@@ -536,14 +557,20 @@ SELECT pg_temp.expect_count('Counter cannot rename a student',
 SELECT pg_temp.expect_count('Counter cannot delete a student',
   $q$WITH d AS (DELETE FROM students WHERE id = 9001 RETURNING 1) SELECT count(*) FROM d$q$, 0);
 SELECT pg_temp.expect_ok('Counter marks own student present',
-  $q$INSERT INTO attendance (student_id, date, school_id, status, source) VALUES (9001, '2026-11-20', 9001, 'PRESENT', 'QR_SCAN')$q$);
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9001, '2026-09', 9001, '{"20": "P"}', '{"20": [1758340000, "qr"]}')$q$);
 SELECT pg_temp.expect_count('Counter corrects own attendance',
-  $q$WITH u AS (UPDATE attendance SET status = 'ABSENT' WHERE student_id = 9001 AND date = '2026-11-20' RETURNING 1) SELECT count(*) FROM u$q$, 1);
+  $q$WITH u AS (UPDATE attendance_months SET days_data = days_data || '{"20": "A"}' WHERE student_id = 9001 AND month = '2026-09' RETURNING 1) SELECT count(*) FROM u$q$, 1);
 SELECT pg_temp.expect_fail('Counter marks a School B student',
-  $q$INSERT INTO attendance (student_id, date, school_id, status, source) VALUES (9002, '2026-11-25', 9002, 'PRESENT', 'QR_SCAN')$q$);
-SELECT pg_temp.expect_count('Counter sees no School B attendance', 'SELECT count(*) FROM attendance WHERE school_id = 9002', 0);
-SELECT pg_temp.expect_count('Counter sees no users, subscriptions, payments or requests',
-  'SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM subscriptions) + (SELECT count(*) FROM payments) + (SELECT count(*) FROM subscription_requests)', 0);
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9002, '2026-09', 9002, '{"25": "P"}', '{}')$q$);
+SELECT pg_temp.expect_count('Counter sees no School B attendance', 'SELECT count(*) FROM attendance_months WHERE school_id = 9002', 0);
+SELECT pg_temp.expect_count('Counter sees no users, payments or requests',
+  'SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM payments) + (SELECT count(*) FROM subscription_requests)', 0);
+SELECT pg_temp.expect_count('Counter reads only its own school''s subscriptions (to know if attendance is allowed)',
+  'SELECT count(*) FROM subscriptions WHERE school_id <> 9001', 0);
+SELECT pg_temp.expect_count('Counter cannot extend a subscription',
+  $q$WITH u AS (UPDATE subscriptions SET ends_at = ends_at + interval '10 years' RETURNING 1) SELECT count(*) FROM u$q$, 0);
+SELECT pg_temp.expect_fail('Counter cannot create a subscription',
+  $q$INSERT INTO subscriptions (school_id, plan_id, status, storage_limit_bytes, price_minor, currency, starts_at, ends_at, updated_at) VALUES (9001, 9001, 'TRIAL', 1, 0, 'PKR', now(), now() + interval '1 year', now())$q$);
 SELECT pg_temp.expect_count('Counter cannot change school settings',
   $q$WITH u AS (UPDATE school_settings SET grace_minutes = 0 RETURNING 1) SELECT count(*) FROM u$q$, 0);
 SELECT pg_temp.expect_ok('Counter writes an audit entry for its school', $q$INSERT INTO audit_logs (school_id, action) VALUES (9001, 'test.counter')$q$);
@@ -614,7 +641,7 @@ SELECT pg_temp.expect_fail('Counter reopens a day',
 SELECT pg_temp.expect_fail('Counter closes a day of School B',
   $q$INSERT INTO attendance_days (school_id, date, status, updated_at) VALUES (9002, '2026-11-18', 'FINALIZED', now())$q$);
 SELECT pg_temp.expect_ok('Counter writes an automatic absent',
-  $q$INSERT INTO attendance (student_id, date, school_id, status, source) VALUES (9001, '2026-11-18', 9001, 'ABSENT', 'AUTO')$q$);
+  $q$INSERT INTO attendance_months (student_id, month, school_id, days_data, days_meta) VALUES (9001, '2026-08', 9001, '{"18": "A"}', '{"18": [1755500000, "auto"]}')$q$);
 SELECT pg_temp.act_as('school_admin', '9001');
 SELECT pg_temp.expect_fail('Unknown day status',
   $q$INSERT INTO attendance_days (school_id, date, status, updated_at) VALUES (9001, '2026-11-17', 'MAYBE', now())$q$);
@@ -666,7 +693,7 @@ SELECT set_config('app.card_cnic', '35202-1234567-1', true), set_config('app.car
 SELECT pg_temp.expect_count('Card: both schools'' matching students', 'SELECT count(*) FROM students', 2);
 SELECT pg_temp.expect_count('Card: only their classes', 'SELECT count(*) FROM class_groups WHERE id NOT IN (SELECT class_group_id FROM students WHERE class_group_id IS NOT NULL)', 0);
 SELECT pg_temp.expect_count('Card: no attendance, users, photos or settings',
-  'SELECT (SELECT count(*) FROM attendance) + (SELECT count(*) FROM users) + (SELECT count(*) FROM student_photos) + (SELECT count(*) FROM school_settings)', 0);
+  'SELECT (SELECT count(*) FROM attendance_months) + (SELECT count(*) FROM users) + (SELECT count(*) FROM student_photos) + (SELECT count(*) FROM school_settings)', 0);
 SELECT pg_temp.expect_count('Card: cannot change the student',
   $q$WITH u AS (UPDATE students SET full_name = 'Hacked' RETURNING 1) SELECT count(*) FROM u$q$, 0);
 SELECT set_config('app.card_dob', '2014-05-04', true);
@@ -684,6 +711,19 @@ SELECT pg_temp.expect_count('The normal public scope sees no students even with 
 SELECT set_config('app.card_cnic', '', true), set_config('app.card_dob', '', true);
 SELECT pg_temp.act_as('school_admin', '9001');
 SELECT pg_temp.expect_count('Card attempt log is platform-only', 'SELECT count(*) FROM card_lookups', 0);
+
+\echo '--- Tenant scope guard (app_enter_scope, used by every app transaction) ---'
+SELECT app_enter_scope('school_admin', '9002', '', '', '');
+SELECT pg_temp.expect_count('Guard: School B admin sees only School B students', 'SELECT count(*) FROM students WHERE school_id <> 9002', 0);
+SELECT pg_temp.expect_count('Guard: School B admin sees only School B attendance', 'SELECT count(*) FROM attendance_months WHERE school_id <> 9002', 0);
+SELECT pg_temp.expect_count('Guard: running role cannot bypass Row-Level Security',
+  'SELECT count(*) FROM pg_roles WHERE rolname = current_user AND (rolbypassrls OR rolsuper)', 0);
+SELECT app_enter_scope('counter', '9001', '', '', '');
+SELECT pg_temp.expect_count('Guard: counter of School A sees no School B students', 'SELECT count(*) FROM students WHERE school_id = 9002', 0);
+SELECT app_enter_scope('super_admin', '', '', '', '');
+SELECT pg_temp.expect_count('Guard: Super Admin sees both schools', 'SELECT count(DISTINCT school_id) FROM students WHERE school_id IN (9001, 9002)', 2);
+SELECT app_enter_scope('public', '', '', '', '');
+SELECT pg_temp.expect_count('Guard: public sees no students or attendance', 'SELECT (SELECT count(*) FROM students) + (SELECT count(*) FROM attendance_months)', 0);
 
 -- Stop with an error if any check failed.
 DO $$

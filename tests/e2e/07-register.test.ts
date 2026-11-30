@@ -1,11 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Client, Form, makeSchool, makeSuperAdmin, sys, uid } from "./lib";
+import { Client, Form, makeSchool, makeSuperAdmin, markOn, marksOf, putMark, sys, uid } from "./lib";
 import { newQrToken } from "../../src/lib/students";
 import { addDays, todayInZone } from "../../src/lib/dates";
 
 const TZ = "Asia/Karachi";
-const day = (d: string) => new Date(`${d}T00:00:00Z`);
 
 test("attendance register (Phase 10)", async (t) => {
   const school = await makeSchool({ timezone: TZ });
@@ -30,14 +29,8 @@ test("attendance register (Phase 10)", async (t) => {
       gone: await mk("Gone Register", classA.id, "INACTIVE"),
     };
   });
-  await sys((tx) =>
-    tx.attendance.createMany({
-      data: [
-        { studentId: ali.id, schoolId: school.id, date: day(today), status: "PRESENT", source: "QR_SCAN" },
-        { studentId: bilal.id, schoolId: school.id, date: day(today), status: "ABSENT", source: "MANUAL" },
-      ],
-    }),
-  );
+  await putMark(school.id, ali.id, today, "PRESENT", "QR_SCAN");
+  await putMark(school.id, bilal.id, today, "ABSENT", "MANUAL");
 
   await t.test("grid shows active students with marks, month and filters", async () => {
     const all = await a.get("/school/attendance");
@@ -56,14 +49,15 @@ test("attendance register (Phase 10)", async (t) => {
   await t.test("manual edits: present, absent, clear; audited; no future days", async () => {
     const set = (status: string | null, d = today, id = sara.id) => a.action<{ ok: boolean; error?: string }>("/school/attendance", "setAttendance", [id, d, status]);
     assert.equal((await set("PRESENT")).result.ok, true);
-    let row = await sys((tx) => tx.attendance.findUnique({ where: { studentId_date: { studentId: sara.id, date: day(today) } } }));
+    let row = await markOn(sara.id, today);
     assert.equal(row?.status, "PRESENT");
     assert.equal(row?.source, "MANUAL");
     await set("ABSENT");
-    row = await sys((tx) => tx.attendance.findUnique({ where: { studentId_date: { studentId: sara.id, date: day(today) } } }));
+    row = await markOn(sara.id, today);
     assert.equal(row?.status, "ABSENT");
     await set(null);
-    assert.equal(await sys((tx) => tx.attendance.count({ where: { studentId: sara.id } })), 0);
+    assert.equal((await marksOf(sara.id)).length, 0);
+    assert.equal(await sys((tx) => tx.attendanceMonth.count({ where: { studentId: sara.id } })), 0, "an emptied month row is removed");
     assert.equal(await sys((tx) => tx.auditLog.count({ where: { schoolId: school.id, action: "attendance.update" } })), 3);
 
     const future = await set("PRESENT", addDays(today, 1));
@@ -76,7 +70,7 @@ test("attendance register (Phase 10)", async (t) => {
   await t.test("mark unscanned students absent (keeps existing marks)", async () => {
     const r = await a.action(`/school/attendance`, "markRestAbsent", [undefined, new Form({ date: today, classId: String(classA.id) })]);
     assert.match(JSON.stringify(r.result), /1 student marked absent/, "only Sara (class A, active, no mark)");
-    const marks = await sys((tx) => tx.attendance.findMany({ where: { schoolId: school.id, date: day(today) }, select: { studentId: true, status: true } }));
+    const marks = (await marksOf([ali.id, sara.id, bilal.id, gone.id])).filter((x) => x.date === today);
     const m = Object.fromEntries(marks.map((x) => [x.studentId, x.status]));
     assert.equal(m[ali.id], "PRESENT", "scan kept");
     assert.equal(m[sara.id], "ABSENT");
@@ -113,7 +107,7 @@ test("attendance register (Phase 10)", async (t) => {
     const c = new Client();
     await c.login(sa.email, sa.password);
     await c.action("/school/attendance", "setAttendance", [ali.id, today, "ABSENT"]);
-    const row = await sys((tx) => tx.attendance.findUnique({ where: { studentId_date: { studentId: ali.id, date: day(today) } } }));
+    const row = await markOn(ali.id, today);
     assert.equal(row?.status, "PRESENT");
   });
 });

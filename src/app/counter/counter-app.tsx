@@ -41,6 +41,8 @@ type RawBoot = {
   classes: { id: number; name: string }[];
   students: unknown[][];
   today: string;
+  /** Why attendance can't be taken (subscription not active), or null. */
+  attendanceBlocked?: string | null;
 };
 type Boot = Omit<RawBoot, "students"> & { students: Student[]; byId: Map<number, Student>; byToken: Map<string, Student> };
 type Mark = "P" | "A";
@@ -88,7 +90,7 @@ function parseBoot(d: RawBoot): Boot {
 
 const hhmm = (d: Date, tz: string) => dtf("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: tz }).format(d);
 const hhmmss = (d: Date, tz: string) => dtf("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone: tz }).format(d);
-const BAD: ScanResult["kind"][] = ["unknown", "inactive", "invalid", "expired", "conflict"];
+const BAD: ScanResult["kind"][] = ["unknown", "inactive", "invalid", "expired", "conflict", "suspended"];
 
 let audio: AudioContext | null = null;
 function beep(kind: ScanResult["kind"]) {
@@ -142,6 +144,9 @@ export function CounterApp() {
   const [signedOut, setSignedOut] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Subscription not active: attendance is paused (from the server). */
+  const [blocked, setBlocked] = useState<string | null>(null);
+  const blockedRef = useRef<string | null>(null);
   const [month, setMonth] = useState<string>("");
   const [marks, setMarks] = useState<Marks>(new Map());
   const [classId, setClassId] = useState<string>("all");
@@ -188,7 +193,10 @@ export function CounterApp() {
   const fail = useCallback((e: unknown) => {
     if (e instanceof SignedOut) setSignedOut(true);
     else if (e instanceof TypeError) setOnline(false);
-    else setNotice(e instanceof Error ? e.message : "Something went wrong.");
+    else if ((e as { status?: number }).status === 402 && e instanceof Error) {
+      blockedRef.current = e.message;
+      setBlocked(e.message);
+    } else setNotice(e instanceof Error ? e.message : "Something went wrong.");
   }, []);
 
   /** This school's waiting arrivals, oldest first. */
@@ -281,6 +289,12 @@ export function CounterApp() {
             flushAgain.current = true;
             continue;
           }
+          // Subscription not active: the server refused the batch; the scans stay saved here.
+          if (status === 402) {
+            blockedRef.current = e instanceof Error ? e.message : "Attendance is paused.";
+            setBlocked(blockedRef.current);
+            break;
+          }
           // A damaged item must never block the queue: drop it and keep the rest.
           if (status === 400 && batch.length) {
             await queueDelete([batch[0].id]);
@@ -289,6 +303,10 @@ export function CounterApp() {
             continue;
           }
           throw e;
+        }
+        if (blockedRef.current) {
+          blockedRef.current = null;
+          setBlocked(null);
         }
         const done = reply.results.filter((r): r is { id: string; date: string; result: ScanResult } => "result" in r);
         await queueDelete(done.map((r) => r.id));
@@ -322,6 +340,8 @@ export function CounterApp() {
         kvSet("boot", { savedAt: new Date().toISOString(), raw: d }).catch(() => {});
         bootRef.current = parseBoot(d);
         setBoot(bootRef.current);
+        blockedRef.current = d.attendanceBlocked ?? null;
+        setBlocked(blockedRef.current);
         setRosterSavedAt(null);
         setOnline(true);
         return true;
@@ -448,6 +468,11 @@ export function CounterApp() {
     async (input: { type: "scan"; code: string } | { type: "arrive"; studentId: number }) => {
       const b = bootRef.current;
       if (!b) return;
+      if (blockedRef.current) {
+        beep("suspended");
+        setNotice(blockedRef.current);
+        return;
+      }
       const at = new Date();
       const tzone = b.school.timezone;
       const date = todayInZone(tzone, at);
@@ -643,6 +668,11 @@ export function CounterApp() {
           </form>
         </div>
       </header>
+      {blocked && (
+        <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-sm font-medium text-red-800" role="alert">
+          Attendance is paused. {blocked}
+        </div>
+      )}
       {(rosterSavedAt || notice) && (
         <div className="flex items-center justify-between gap-4 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900" role="status">
           <span>
@@ -987,6 +1017,7 @@ const LABEL: Record<ScanResult["kind"], string> = {
   dayoff: "Not a school day",
   conflict: "Absent mark kept",
   expired: "Scan too old",
+  suspended: "Attendance paused",
 };
 const SHORT: Record<ScanResult["kind"], string> = {
   ok: "Present",
@@ -999,6 +1030,7 @@ const SHORT: Record<ScanResult["kind"], string> = {
   dayoff: "Day off",
   conflict: "Kept absent",
   expired: "Too old",
+  suspended: "Paused",
 };
 
 function SyncStatus({ online, pending, lastSync, tz, persistent }: { online: boolean; pending: number; lastSync: Date | null; tz: string; persistent: boolean }) {

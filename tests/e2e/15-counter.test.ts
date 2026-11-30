@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Client, Form, makeSchool, redirectsTo, sys, testEmail, testPassword, uid } from "./lib";
+import { Client, Form, makeSchool, marksOf, redirectsTo, sys, testEmail, testPassword, uid } from "./lib";
 import { newQrToken, qrPayload } from "../../src/lib/students";
 import { addDays, todayInZone } from "../../src/lib/dates";
 import type { ScanResult } from "../../src/lib/scan-types";
@@ -68,16 +68,16 @@ test("Counter Portal (Phase 19)", async (t) => {
     assert.equal(foreign.data?.result?.kind, "unknown");
     const junk = await counter.json<MarkRes>("/api/counter/mark", { type: "scan", code: "hello" });
     assert.equal(junk.data?.result?.kind, "invalid");
-    const row = await sys((tx) => tx.attendance.findFirstOrThrow({ where: { studentId: mine.id } }));
+    const [row] = await marksOf(mine.id);
     assert.equal(row.source, "QR_SCAN");
-    assert.equal(await sys((tx) => tx.attendance.count({ where: { studentId: theirs.id } })), 0);
+    assert.equal((await marksOf(theirs.id)).length, 0);
   });
 
   await t.test("search + Present marks a student without a card", async () => {
     const s = await student(school.id);
     const r = await counter.json<MarkRes>("/api/counter/mark", { type: "arrive", studentId: s.id });
     assert.equal(r.data?.result?.kind, "ok");
-    const row = await sys((tx) => tx.attendance.findFirstOrThrow({ where: { studentId: s.id } }));
+    const [row] = await marksOf(s.id);
     assert.equal(row.source, "MANUAL");
     const foreign = await counter.json<MarkRes>("/api/counter/mark", { type: "arrive", studentId: theirs.id });
     assert.equal(foreign.data?.result?.kind, "unknown");
@@ -90,7 +90,7 @@ test("Counter Portal (Phase 19)", async (t) => {
     const yesterday = addDays(today, -1);
     const set = (status: "P" | "A" | null, date = yesterday, studentId = s.id) => counter.json<MarkRes>("/api/counter/mark", { type: "set", studentId, date, status });
     assert.equal((await set("A")).status, 200);
-    const read = () => sys((tx) => tx.attendance.findMany({ where: { studentId: s.id } }));
+    const read = () => marksOf(s.id);
     assert.equal((await read())[0]?.status, "ABSENT");
     await set("P");
     assert.equal((await read())[0]?.status, "PRESENT");

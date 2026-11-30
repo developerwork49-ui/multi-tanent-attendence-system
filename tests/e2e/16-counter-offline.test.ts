@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { Client, Form, makeSchool, sys, testEmail, testPassword, uid } from "./lib";
+import { Client, Form, makeSchool, marksOf, putMark, sys, testEmail, testPassword, uid } from "./lib";
 import { newQrToken, qrPayload } from "../../src/lib/students";
-import { dateOnlyToDb, todayInZone } from "../../src/lib/dates";
+import { todayInZone } from "../../src/lib/dates";
 import { minuteInZone } from "../../src/lib/attendance-window";
 import type { ScanResult } from "../../src/lib/scan-types";
 
@@ -69,7 +69,7 @@ test("Counter offline sync (Phase 20)", async (t) => {
     const both = await Promise.all([sync([e2]), sync([e2]), sync([e2])]);
     assert.ok(both.every((b) => b.status === 200));
     assert.equal(await sys((tx) => tx.scanEvent.count({ where: { id: e2.id } })), 1);
-    assert.equal(await sys((tx) => tx.attendance.count({ where: { studentId: s2.id } })), 1);
+    assert.equal((await marksOf(s2.id)).length, 1);
   });
 
   await t.test("a wrong device clock is corrected", async () => {
@@ -104,25 +104,18 @@ test("Counter offline sync (Phase 20)", async (t) => {
     const s = await student(school.id);
     const r = await sync([ev({ type: "scan", code: qrPayload(s.qrToken), at: new Date(Date.now() - 40 * 24 * 60 * MIN) })]);
     assert.equal(r.data!.results[0].result?.kind, "expired");
-    assert.equal(await sys((tx) => tx.attendance.count({ where: { studentId: s.id } })), 0);
+    assert.equal((await marksOf(s.id)).length, 0);
   });
 
   await t.test("manual absent made AFTER the arrival stands; made BEFORE it is replaced", async () => {
-    const date = dateOnlyToDb(today);
     const kept = await student(school.id);
     const replaced = await student(school.id);
-    await sys((tx) =>
-      tx.attendance.createMany({
-        data: [
-          { studentId: kept.id, schoolId: school.id, date, status: "ABSENT", source: "MANUAL", markedAt: new Date() },
-          { studentId: replaced.id, schoolId: school.id, date, status: "ABSENT", source: "MANUAL", markedAt: new Date(Date.now() - 20 * MIN) },
-        ],
-      }),
-    );
+    await putMark(school.id, kept.id, today, "ABSENT", "MANUAL", new Date());
+    await putMark(school.id, replaced.id, today, "ABSENT", "MANUAL", new Date(Date.now() - 20 * MIN));
     const at = new Date(Date.now() - 10 * MIN);
     const r = await sync([ev({ type: "arrive", studentId: kept.id, at }), ev({ type: "arrive", studentId: replaced.id, at })]);
     assert.deepEqual(r.data!.results.map((x) => x.result?.kind), ["conflict", "ok"]);
-    const rows = await sys((tx) => tx.attendance.findMany({ where: { studentId: { in: [kept.id, replaced.id] } }, orderBy: { studentId: "asc" } }));
+    const rows = await marksOf([kept.id, replaced.id]);
     assert.equal(rows.find((x) => x.studentId === kept.id)?.status, "ABSENT");
     assert.equal(rows.find((x) => x.studentId === replaced.id)?.status, "PRESENT");
   });
@@ -133,7 +126,7 @@ test("Counter offline sync (Phase 20)", async (t) => {
     const earlier = new Date(Date.now() - 15 * MIN);
     const r = await sync([ev({ type: "scan", code: qrPayload(s.qrToken), at: earlier })], { deviceId: randomUUID() });
     assert.equal(r.data!.results[0].result?.kind, "duplicate");
-    const row = await sys((tx) => tx.attendance.findFirstOrThrow({ where: { studentId: s.id } }));
+    const [row] = await marksOf(s.id);
     assert.ok(Math.abs(row.markedAt.getTime() - earlier.getTime()) < 2000);
   });
 

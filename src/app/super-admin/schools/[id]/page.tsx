@@ -11,6 +11,7 @@ import { Alert, Card, CardHeader, PageHeader, StatusBadge, formatDate, formatDat
 import { StatusControl } from "./status-control";
 import { AddAdminForm, AdminRowActions } from "./admin-controls";
 import { formatBytes, formatMoney } from "@/lib/format";
+import { countSchoolMarks } from "@/lib/attendance-store";
 import { storageStatus } from "@/lib/storage";
 import { PAYMENT_METHOD_LABEL, PERIOD_LABEL, isCurrent, minorToInput } from "@/lib/billing";
 import { dbToDateOnly, todayInZone } from "@/lib/dates";
@@ -63,7 +64,7 @@ async function SchoolDetail({ params, searchParams }: PageProps<"/super-admin/sc
       storageStatus(tx, school.id),
       Promise.all([
         tx.student.count({ where: { schoolId: school.id } }),
-        tx.attendance.count({ where: { schoolId: school.id } }),
+        countSchoolMarks(tx, school.id),
         tx.classGroup.count({ where: { schoolId: school.id } }),
         tx.user.count({ where: { schoolId: school.id } }),
         tx.subscription.count({ where: { schoolId: school.id } }),

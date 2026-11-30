@@ -31,12 +31,20 @@ DATABASE_URL="<owner pooled connection string>" npx prisma migrate deploy
 Note the time first: Neon can restore the database to any moment (Neon
 console → Branches → Restore).
 
-## Switch the app to the limited database role (do this once)
+## Switch the app to the limited database role (recommended)
 
-By default the app connects as `neondb_owner`, the owner of all tables. An
-owner can switch Row-Level Security off, so a bug could expose one school's
-data to another. Migration `20261129104500_runtime_role` created the group
-role `attendance_runtime`, which may only read and change rows. Row-Level
+Background (security fix of 2026-11-30): Neon's `neondb_owner` has the
+BYPASSRLS attribute, so Row-Level Security did nothing for it and schools
+could see each other's data. Since migration
+`20261130090000_tenant_scope_guard`, every app transaction switches to the
+limited role `attendance_runtime` first (`app_enter_scope()`), and refuses
+to run if Row-Level Security could still be bypassed; on top of that the
+app adds the school filter to every query itself. Isolation therefore no
+longer depends on this step, but a login role that cannot do more than
+read and change rows is still the safer setup:
+
+Migration `20261129104500_runtime_role` created the group role
+`attendance_runtime`, which may only read and change rows. Row-Level
 Security always applies to it, and it cannot change tables.
 
 1. In the Neon console open **SQL Editor** and run (choose your own long
@@ -57,7 +65,9 @@ Security always applies to it, and it cannot change tables.
 3. In Vercel, set `DATABASE_URL` to the new string and redeploy.
 
 4. Check: Super Admin → **Database** shows "App database role:
-   attendance_app_user · Limited". Sign in as a school and scan once.
+   attendance_runtime · Limited". Sign in as a school and scan once.
+   On your computer, `DATABASE_URL="<pooled url>" npm run verify:isolation`
+   checks (read-only) that every school sees only its own rows.
 
 Keep the owner string (`neondb_owner`) only on your computer, for
 `prisma migrate deploy`. If anything goes wrong, put the old `DATABASE_URL`

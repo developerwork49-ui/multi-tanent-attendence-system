@@ -4,8 +4,8 @@ import type { PaymentMethod, Plan, SubscriptionRequest } from "@/generated/prism
 import type { Tx } from "@/lib/db";
 import { hashPassword } from "@/lib/auth/password";
 import { insertAudit } from "@/lib/audit";
-import { PAYMENT_METHOD_LABEL } from "@/lib/billing";
-import { dateOnlyToDb } from "@/lib/dates";
+import { PAYMENT_METHOD_LABEL, isCurrent } from "@/lib/billing";
+import { dateOnlyToDb, todayInZone } from "@/lib/dates";
 import { formatPrice, periodWord, storageLabel, studentLimitLabel } from "@/lib/plans";
 import { requestRef } from "@/lib/requests";
 import { startSubscription } from "@/lib/subscriptions";
@@ -189,13 +189,23 @@ export async function activateUpgrade(
   const school = await tx.school.findUnique({ where: { id: r.schoolId }, select: { id: true, timezone: true, status: true, storageQuotaOverrideBytes: true } });
   if (!school) throw new WorkflowError("School not found.");
 
+  // Renewal = the same plan the school is on now. Renewed early, the new
+  // period is added after the current end date, so no paid days are lost.
+  const current = (
+    await tx.subscription.findMany({
+      where: { schoolId: school.id, status: { in: ["ACTIVE", "TRIAL"] } },
+      select: { planId: true, status: true, startsAt: true, endsAt: true },
+    })
+  ).find((s) => isCurrent(s));
+  const renewal = current?.planId === plan.id;
   const { subscription, closed, endsOn } = await startSubscription(tx, {
     schoolId: school.id,
     timezone: school.timezone,
     plan,
     priceMinor: r.amountDueMinor,
     currency: r.currency,
-    notes: `Plan change from ${requestRef(r.id)}`,
+    notes: `${renewal ? "Renewal" : "Plan change"} from ${requestRef(r.id)}`,
+    extendFrom: renewal && current ? todayInZone(school.timezone, current.endsAt) : null,
   });
   if (opts.removeCustomQuota && school.storageQuotaOverrideBytes !== null) {
     await tx.school.update({ where: { id: school.id }, data: { storageQuotaOverrideBytes: null } });
@@ -210,10 +220,18 @@ export async function activateUpgrade(
   });
 
   const audit = { actorUserId: opts.actorId, schoolId: school.id, ipAddress: opts.ip };
-  await insertAudit(tx, { ...audit, action: "subscription.create", entityType: "subscription", entityId: subscription.id, details: { plan: plan.name, endsOn, replaced: closed, fromRequest: r.id } });
+  await insertAudit(tx, { ...audit, action: "subscription.create", entityType: "subscription", entityId: subscription.id, details: { plan: plan.name, endsOn, replaced: closed, fromRequest: r.id, renewal } });
   if (payment) await insertAudit(tx, { ...audit, action: "payment.verify", entityType: "payment", entityId: payment.id, details: { request: r.id, amountMinor: payment.amountMinor } });
   await insertAudit(tx, { ...audit, action: "request.complete", entityType: "request", entityId: r.id });
-  await notifySchool(tx, school.id, opts.actorId, `Your plan is now ${plan.name}`, `Your plan change (${requestRef(r.id)}) is complete. New limits: ${storageLabel(plan.storageLimitBytes)}, ${studentLimitLabel(plan.studentLimit).toLowerCase()}. All your existing data is unchanged.`);
+  await notifySchool(
+    tx,
+    school.id,
+    opts.actorId,
+    renewal ? `Your ${plan.name} subscription is renewed` : `Your plan is now ${plan.name}`,
+    renewal
+      ? `Your renewal (${requestRef(r.id)}) is complete. Your subscription now runs until ${endsOn}. Attendance and adding students work as normal.`
+      : `Your plan change (${requestRef(r.id)}) is complete. New limits: ${storageLabel(plan.storageLimitBytes)}, ${studentLimitLabel(plan.studentLimit).toLowerCase()}. All your existing data is unchanged.`,
+  );
 
   return { subscription, endsOn, plan };
 }

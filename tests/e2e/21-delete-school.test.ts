@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Client, Form, makeSchool, makeSuperAdmin, redirectsTo, sys, uid } from "./lib";
+import { Client, Form, makeSchool, makeSuperAdmin, putMark, redirectsTo, sys, uid } from "./lib";
 import { newQrToken } from "../../src/lib/students";
 
 test("Super Admin permanently deletes a school", async (t) => {
@@ -13,9 +13,9 @@ test("Super Admin permanently deletes a school", async (t) => {
   await sys(async (tx) => {
     const cls = await tx.classGroup.create({ data: { schoolId: doomed.id, name: "Grade 2", grade: "Grade 2" } });
     const st = await tx.student.create({ data: { schoolId: doomed.id, studentCode: `DEL-${uid()}`, fullName: "Gone Kid", classGroupId: cls.id, qrToken: newQrToken() } });
-    await tx.attendance.create({ data: { schoolId: doomed.id, studentId: st.id, date: new Date("2026-11-20"), status: "PRESENT", source: "QR_SCAN" } });
     await tx.auditLog.create({ data: { schoolId: doomed.id, action: "test.history", actorUserId: sa.id } });
-  });
+    return st;
+  }).then((st) => putMark(doomed.id, st.id, "2026-11-20", "PRESENT", "QR_SCAN"));
   const otherStudent = await sys((tx) => tx.student.create({ data: { schoolId: other.id, studentCode: `KEEP-${uid()}`, fullName: "Kept Kid", qrToken: newQrToken() } }));
   const del = (c: Client, confirmName: string) => c.action(page, "deleteSchool", [undefined, new Form({ schoolId: String(doomed.id), confirmName })]);
 
@@ -41,7 +41,7 @@ test("Super Admin permanently deletes a school", async (t) => {
     const left = await sys(async (tx) => ({
       school: await tx.school.count({ where: { id: doomed.id } }),
       students: await tx.student.count({ where: { schoolId: doomed.id } }),
-      attendance: await tx.attendance.count({ where: { schoolId: doomed.id } }),
+      attendance: await tx.attendanceMonth.count({ where: { schoolId: doomed.id } }),
       classes: await tx.classGroup.count({ where: { schoolId: doomed.id } }),
       users: await tx.user.count({ where: { schoolId: doomed.id } }),
       subscriptions: await tx.subscription.count({ where: { schoolId: doomed.id } }),

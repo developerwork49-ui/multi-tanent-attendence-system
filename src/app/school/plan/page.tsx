@@ -14,7 +14,7 @@ import { StorageMeter, SubscriptionBadge } from "@/components/billing-ui";
 import { ActionButton } from "@/components/action-button";
 import { PaymentForm } from "@/components/payment-form";
 import { Alert, Badge, Card, CardHeader, Meter, PageHeader, formatDate, formatDateTime } from "@/components/ui";
-import { cancelUpgrade, submitUpgradePayment } from "./actions";
+import { cancelUpgrade, requestRenewal, submitUpgradePayment } from "./actions";
 import { UpgradeForm, type PlanOption } from "./upgrade-form";
 
 export const metadata: Metadata = { title: "My plan" };
@@ -34,12 +34,15 @@ async function Content() {
   const user = await requireSchoolAdmin();
   const tz = user.school.timezone;
   const d = await schoolDb(user, async (tx) => {
-    const [sub, students, storage, plans, requests, cached] = await Promise.all([
-      tx.subscription.findFirst({ where: { status: { in: ["ACTIVE", "TRIAL"] } }, include: { plan: true }, orderBy: { startsAt: "desc" } }),
-      tx.student.count({ where: { status: "ACTIVE" } }),
+    const schoolId = user.school.id;
+    const [sub, latest, students, storage, plans, requests, cached] = await Promise.all([
+      tx.subscription.findFirst({ where: { schoolId, status: { in: ["ACTIVE", "TRIAL"] } }, include: { plan: true }, orderBy: { startsAt: "desc" } }),
+      tx.subscription.findFirst({ where: { schoolId, status: { in: ["ACTIVE", "TRIAL", "EXPIRED"] } }, include: { plan: true }, orderBy: { endsAt: "desc" } }),
+      tx.student.count({ where: { schoolId, status: "ACTIVE" } }),
       storageStatus(tx, user.school.id),
       tx.plan.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { priceMinor: "asc" }] }),
       tx.subscriptionRequest.findMany({
+        where: { schoolId },
         orderBy: { id: "desc" },
         take: 6,
         include: {
@@ -50,12 +53,14 @@ async function Content() {
       }),
       tx.school.findUnique({ where: { id: user.school.id }, select: { storageCalculatedAt: true } }),
     ]);
-    return { sub, students, storage, plans, requests, cached };
+    return { sub, latest, students, storage, plans, requests, cached };
   });
   await saveUsageIfStale(user.school.id, d.cached?.storageCalculatedAt ?? null, d.storage.total);
   const settings = await getPlatformSettings();
 
   const sub = d.sub && isCurrent(d.sub) ? d.sub : null;
+  // The plan "Renew subscription" asks for: the current one, or the most recent one once expired.
+  const renewable = sub ?? d.latest;
   const open = d.requests.find((r) => r.status === "PENDING_REVIEW" || r.status === "AWAITING_PAYMENT" || r.status === "PAYMENT_SUBMITTED") ?? null;
   const past = d.requests.filter((r) => r !== open);
   const studentLimit = sub?.studentLimit ?? null;
@@ -92,8 +97,32 @@ async function Content() {
                 </div>
                 <SubscriptionBadge sub={sub} />
               </div>
+            ) : d.latest ? (
+              <Alert tone="error" title={`Your ${d.latest.plan.name} subscription expired on ${formatDate(d.latest.endsAt, tz)}`}>
+                Attendance (scanner, counter and register) and adding students are paused until it is renewed. You can still sign in, view and download
+                everything; no data is deleted.
+              </Alert>
             ) : (
-              <Alert tone="warning">Your school has no active plan. Attendance still works. Choose a plan below to add students again.</Alert>
+              <Alert tone="warning">
+                Your school has no active plan. Attendance and adding students are paused until a plan is active. Choose a plan below.
+              </Alert>
+            )}
+            {renewable && !open && (
+              <div className="flex flex-wrap items-center gap-3 border-t border-zinc-100 pt-4">
+                <ActionButton
+                  action={requestRenewal}
+                  fields={{}}
+                  label="Renew subscription"
+                  pendingLabel="Sending…"
+                  variant={sub ? "secondary" : "primary"}
+                  confirm={`Send a renewal request for ${renewable.plan.name}?`}
+                />
+                <span className="text-xs text-zinc-500">
+                  {sub
+                    ? `Adds one more ${periodWord(renewable.plan.billingPeriod)} after ${formatDate(sub.endsAt, tz)}, once the payment is verified.`
+                    : `Starts a new ${periodWord(renewable.plan.billingPeriod)} as soon as the payment is verified.`}
+                </span>
+              </div>
             )}
             <div className="grid gap-6 sm:grid-cols-2">
               <div className="space-y-2">
@@ -193,7 +222,7 @@ async function Content() {
         <Card>
           <CardHeader title="How plan changes work" />
           <ol className="list-decimal space-y-1.5 py-4 pl-9 pr-5 text-sm text-zinc-600">
-            <li>Choose a plan and send the request.</li>
+            <li>Choose a plan (or click Renew subscription) and send the request.</li>
             <li>We review it and tell you the amount due.</li>
             <li>Pay and send us the payment details here.</li>
             <li>After we verify the payment, the new limits apply at once.</li>

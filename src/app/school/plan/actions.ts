@@ -28,17 +28,49 @@ export async function requestUpgrade(_prev: FormState, formData: FormData): Prom
   const values = readFields(formData, ["planId", "note"] as const);
   const parsed = upgradeSchema.safeParse(values);
   if (!parsed.success) return invalid(parsed.error, values);
+  return sendPlanRequest(user, { planId: parsed.data.planId, note: parsed.data.note ?? null, renewal: false }, values);
+}
+
+/**
+ * "Renew subscription": asks the platform to renew the school's current
+ * (or, once expired, its most recent) plan. Same flow as a plan change:
+ * the Super Admin approves, the school pays, the Super Admin verifies the
+ * payment, and the subscription is extended by one billing period (from
+ * the current end date when renewing early).
+ */
+export async function requestRenewal(): Promise<FormState> {
+  const user = await requireSchoolAdmin();
+  const last = await schoolDb(user, (tx) =>
+    tx.subscription.findFirst({
+      where: { schoolId: user.school.id, status: { in: ["ACTIVE", "TRIAL", "EXPIRED"] } },
+      orderBy: { endsAt: "desc" },
+      select: { planId: true },
+    }),
+  );
+  if (!last) return { error: "Your school has no plan to renew yet. Choose a plan below." };
+  return sendPlanRequest(user, { planId: last.planId, note: null, renewal: true });
+}
+
+async function sendPlanRequest(
+  user: Awaited<ReturnType<typeof requireSchoolAdmin>>,
+  req: { planId: number; note: string | null; renewal: boolean },
+  values?: Record<string, string | boolean>,
+): Promise<FormState> {
   const ip = await getClientIp();
 
   let created: { id: number; planText: string };
   try {
     const result = await schoolDb(user, async (tx) => {
       const [plan, school, open] = await Promise.all([
-        tx.plan.findFirst({ where: { id: parsed.data.planId, isActive: true } }),
+        tx.plan.findFirst({ where: { id: req.planId, isActive: true } }),
         tx.school.findUniqueOrThrow({ where: { id: user.school.id }, select: { name: true, contactPhone: true } }),
-        tx.subscriptionRequest.count({ where: { status: { in: ["PENDING_REVIEW", "AWAITING_PAYMENT", "PAYMENT_SUBMITTED"] } } }),
+        tx.subscriptionRequest.count({ where: { schoolId: user.school.id, status: { in: ["PENDING_REVIEW", "AWAITING_PAYMENT", "PAYMENT_SUBMITTED"] } } }),
       ]);
-      if (!plan) return { error: "This plan is not available. Please choose another." } as const;
+      if (!plan) {
+        return {
+          error: req.renewal ? "Your current plan is no longer offered, so it can't be renewed. Please choose a plan below." : "This plan is not available. Please choose another.",
+        } as const;
+      }
       if (open > 0) return { error: "You already have an open plan request. Finish or cancel it first." } as const;
       const r = await tx.subscriptionRequest.create({
         data: {
@@ -49,7 +81,7 @@ export async function requestUpgrade(_prev: FormState, formData: FormData): Prom
           contactName: user.fullName,
           email: user.email,
           phone: school.contactPhone?.trim() || "Not provided",
-          message: parsed.data.note,
+          message: req.renewal ? `Renewal of the current plan.${req.note ? `\n${req.note}` : ""}` : req.note,
           // Upgrades are followed in the portal; the token is never shown.
           statusTokenHash: newStatusToken().hash,
           requestedById: user.id,
@@ -57,17 +89,17 @@ export async function requestUpgrade(_prev: FormState, formData: FormData): Prom
         },
         select: { id: true },
       });
-      await insertAudit(tx, { action: "request.create", actorUserId: user.id, schoolId: user.school.id, entityType: "request", entityId: r.id, details: { plan: plan.name, type: "UPGRADE" }, ipAddress: ip });
+      await insertAudit(tx, { action: "request.create", actorUserId: user.id, schoolId: user.school.id, entityType: "request", entityId: r.id, details: { plan: plan.name, type: "UPGRADE", renewal: req.renewal }, ipAddress: ip });
       return { id: r.id, planText: planLine(plan) };
     });
-    if ("error" in result) return { error: result.error, values };
+    if ("error" in result) return { error: result.error, ...(values && { values }) };
     created = result;
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      return { error: "You already have an open plan request. Finish or cancel it first.", values };
+      return { error: "You already have an open plan request. Finish or cancel it first.", ...(values && { values }) };
     }
-    console.error("requestUpgrade failed", error);
-    return { error: "Something went wrong. Your request was not sent.", values };
+    console.error("plan request failed", error);
+    return { error: "Something went wrong. Your request was not sent.", ...(values && { values }) };
   }
 
   const [base, admins] = await Promise.all([siteUrl(), systemDb(superAdminAddresses).catch(() => [])]);
@@ -77,12 +109,12 @@ export async function requestUpgrade(_prev: FormState, formData: FormData): Prom
       to,
       kind: "upgrade.admin_alert",
       requestId: created.id,
-      subject: `Plan change request: ${user.school.name} (${ref})`,
+      subject: `${req.renewal ? "Renewal request" : "Plan change request"}: ${user.school.name} (${ref})`,
       body: [
-        `${user.school.name} asked for a plan change (${ref}).`,
-        `Requested plan: ${created.planText}`,
+        req.renewal ? `${user.school.name} asked to renew their subscription (${ref}).` : `${user.school.name} asked for a plan change (${ref}).`,
+        `${req.renewal ? "Plan to renew" : "Requested plan"}: ${created.planText}`,
         `Requested by: ${user.fullName} · ${user.email}`,
-        parsed.data.note ? `\nNote:\n${parsed.data.note}` : null,
+        req.note ? `\nNote:\n${req.note}` : null,
         "",
         `Review it in the Super Admin portal: ${base}/super-admin/requests/${created.id}`,
       ]
@@ -91,7 +123,12 @@ export async function requestUpgrade(_prev: FormState, formData: FormData): Prom
     })),
   );
   refresh();
-  return { ok: true, message: `Request ${ref} sent. We will review it and tell you here what happens next.` };
+  return {
+    ok: true,
+    message: req.renewal
+      ? `Renewal request ${ref} sent. We will review it and show the amount to pay here.`
+      : `Request ${ref} sent. We will review it and tell you here what happens next.`,
+  };
 }
 
 /** Send payment details for this school's approved plan change. */

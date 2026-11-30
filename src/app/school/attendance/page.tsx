@@ -39,7 +39,7 @@ async function Content({ searchParams }: { searchParams: PageProps<"/school/atte
   const { reg, classes, day } = await schoolDb(
     user,
     async (tx) => ({
-      reg: await loadRegister(tx, f, today, { skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE }),
+      reg: await loadRegister(tx, user.school.id, f, today, { skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE }),
       classes: await tx.classGroup.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
       day: await dayState(tx, user.school.id, user.school.timezone, today),
     }),

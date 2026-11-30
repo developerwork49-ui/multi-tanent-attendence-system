@@ -15,20 +15,15 @@ export async function StorageNotice({ status }: { status: StorageStatus }) {
     </>
   );
 
+  // No current subscription: the banner at the top of every page already explains it.
   if (status.level === "none") {
-    return (
-      <Alert tone="warning">
-        Your school has no active subscription, so new students, imports and photos can’t be added. Attendance still works.
-        Choose a plan under My plan, or contact the platform administrator.
-        {help}
-      </Alert>
-    );
+    return null;
   }
   if (status.level === "full") {
     return (
       <Alert tone="error">
         Storage is full ({formatBytes(status.total)} of {formatBytes(status.quota.limit)}). New students, imports and photos are
-        blocked until space is freed or the plan is upgraded (My plan). Attendance still works.
+        blocked until space is freed or the plan is upgraded (My plan). A full storage never stops attendance.
         {help}
       </Alert>
     );

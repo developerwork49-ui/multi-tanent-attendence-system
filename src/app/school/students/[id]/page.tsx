@@ -4,10 +4,11 @@ import { Suspense } from "react";
 import { requireSchoolAdmin } from "@/lib/auth/dal";
 import { schoolDb } from "@/lib/db";
 import { studentMonths } from "@/lib/reports";
+import { studentHistory } from "@/lib/attendance-store";
 import { percent } from "@/lib/format";
 import { toId } from "@/lib/form";
 import { one } from "@/lib/params";
-import { dbToDateOnly, dateOnlyLabel, monthLabel, timeInZone, todayInZone } from "@/lib/dates";
+import { dateOnlyLabel, monthLabel, timeInZone, todayInZone } from "@/lib/dates";
 import Link from "next/link";
 import { PageSkeleton } from "@/components/page-skeleton";
 import { StudentPhoto } from "@/components/student-photo";
@@ -35,29 +36,31 @@ async function Content({ params, searchParams }: PageProps<"/school/students/[id
   const tz = user.school.timezone;
   const month = todayInZone(tz).slice(0, 7);
 
+  const schoolId = user.school.id;
   const data = await schoolDb(user, async (tx) => {
-    const student = await tx.student.findUnique({
-      where: { id },
+    // Only a student of the signed-in admin's own school is ever found.
+    const student = await tx.student.findFirst({
+      where: { id, schoolId },
       include: { classGroup: { select: { id: true, name: true } } },
     });
     if (!student) return null;
-    const [classes, recent, totals, monthPresent, months] = await Promise.all([
+    const [classes, history, months] = await Promise.all([
       tx.classGroup.findMany({
-        where: { OR: [{ isActive: true }, { id: student.classGroupId ?? -1 }] },
+        where: { schoolId, OR: [{ isActive: true }, { id: student.classGroupId ?? -1 }] },
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
         select: { id: true, name: true },
       }),
-      tx.attendance.findMany({ where: { studentId: id }, orderBy: { date: "desc" }, take: 10 }),
-      tx.attendance.groupBy({ by: ["status"], where: { studentId: id }, _count: { _all: true } }),
-      tx.attendance.count({ where: { studentId: id, status: "PRESENT", date: { gte: new Date(`${month}-01T00:00:00Z`) } } }),
-      studentMonths(tx, id, month, 6),
+      studentHistory(tx, schoolId, id),
+      studentMonths(tx, schoolId, id, month, 6),
     ]);
-    return { student, classes, recent, totals, monthPresent, months };
+    return { student, classes, history, months };
   });
   if (!data) notFound();
-  const { student: s, classes, recent, totals, monthPresent, months } = data;
-  const count = (st: "PRESENT" | "ABSENT") => totals.find((t) => t.status === st)?._count._all ?? 0;
-  const hasHistory = count("PRESENT") + count("ABSENT") > 0;
+  const { student: s, classes, history, months } = data;
+  const recent = history.slice(0, 10);
+  const count = (st: "PRESENT" | "ABSENT") => history.filter((h) => h.mark.status === st).length;
+  const monthPresent = history.filter((h) => h.date.startsWith(month) && h.mark.status === "PRESENT").length;
+  const hasHistory = history.length > 0;
 
   return (
     <>
@@ -151,11 +154,11 @@ async function Content({ params, searchParams }: PageProps<"/school/students/[id
               <p className="px-5 py-6 text-sm text-zinc-500">No attendance recorded yet.</p>
             ) : (
               <ul className="divide-y divide-zinc-100 text-sm">
-                {recent.map((a) => (
-                  <li key={a.date.toISOString()} className="flex items-center justify-between gap-3 px-5 py-2.5">
-                    <span>{dateOnlyLabel(dbToDateOnly(a.date))}</span>
+                {recent.map(({ date, mark: a }) => (
+                  <li key={date} className="flex items-center justify-between gap-3 px-5 py-2.5">
+                    <span>{dateOnlyLabel(date)}</span>
                     <span className="flex items-center gap-3 text-zinc-500">
-                      <span className="text-xs">{a.source === "QR_SCAN" ? `QR scan ${timeInZone(a.markedAt, tz)}` : "Marked by hand"}</span>
+                      <span className="text-xs">{a.source === "QR_SCAN" ? `QR scan ${timeInZone(a.markedAt, tz)}` : a.source === "AUTO" ? "Not scanned" : "Marked by hand"}</span>
                       {a.status === "PRESENT" ? <Badge tone="green">Present</Badge> : <Badge tone="red">Absent</Badge>}
                     </span>
                   </li>
