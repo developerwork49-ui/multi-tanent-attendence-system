@@ -21,7 +21,7 @@ export const profileSchema = z.object({
   website: optional(200),
 });
 
-/** Start/end as "HH:MM" (both empty = no window), grace minutes, and ticked school days ("0".."6"). */
+/** Start/end as "8:30 AM" (or 24-hour "08:30"; both empty = no window), grace minutes, and ticked school days ("0".."6"). */
 export const scheduleSchema = z
   .object({
     start: z.string().trim(),
@@ -37,9 +37,11 @@ export const scheduleSchema = z
     if (v.start === "" && v.end === "") return { startMinute: null, endMinute: null, graceMinutes: v.grace, workingDays: mask(v.days) };
     const start = parseTime(v.start);
     const end = parseTime(v.end);
-    if (start === null) ctx.addIssue({ code: "custom", path: ["start"], message: "Enter a time like 08:00." });
-    if (end === null) ctx.addIssue({ code: "custom", path: ["end"], message: "Enter a time like 09:00." });
-    if (start !== null && end !== null && end <= start) ctx.addIssue({ code: "custom", path: ["end"], message: "The end time must be after the start time." });
+    if (start === null) ctx.addIssue({ code: "custom", path: ["start"], message: "Choose the start time: hour, minutes and AM or PM." });
+    if (end === null) ctx.addIssue({ code: "custom", path: ["end"], message: "Choose the end time: hour, minutes and AM or PM." });
+    if (start !== null && end !== null && end <= start) {
+      ctx.addIssue({ code: "custom", path: ["end"], message: "The end time must be after the start time (check AM / PM)." });
+    }
     if (start === null || end === null || end <= start) return z.NEVER;
     return { startMinute: start, endMinute: end, graceMinutes: v.grace, workingDays: mask(v.days) };
   });

@@ -34,7 +34,7 @@ async function Dashboard() {
   const today = todayInZone(tz);
   const weekStart = addDays(today, -6);
 
-  // Close any recent day that is now safe to close (see lib/finalize).
+  // Close any recent day whose time has come (automatic; see lib/finalize).
   await schoolDb(user, (tx) => autoFinalize(tx, user.school.id, tz)).catch((e) => console.error("autoFinalize failed", e));
   const schoolId = user.school.id;
   const d = await schoolDb(user, async (tx) => {

@@ -7,6 +7,7 @@ import { dateOnlyToDb, dbToDateOnly, timeInZone, todayInZone } from "@/lib/dates
 import { tokenFromScan } from "@/lib/students";
 import type { ScanResult } from "@/lib/scan-types";
 import { autoFinalize } from "@/lib/finalize";
+import { WINDOW_CLOSED_MESSAGE } from "@/lib/attendance-window";
 import { PlanInactiveError, attendanceBlockedMessage, planAccess } from "@/lib/plan-access";
 
 /** Last automatic-closing check per school (per server instance): at most once a minute. */
@@ -22,11 +23,15 @@ const lastFinalizeCheck = new Map<number, number>();
  *   reply, retry, two tabs) returns the stored outcome and changes nothing.
  * - Device clocks are corrected: the device sends its clock time with the
  *   batch; the difference to the server clock is applied to each event.
- * - The attendance window is checked at the ARRIVAL time, not at sync
- *   time, so a scan made inside the window still counts when it arrives
- *   late. Events older than MAX_AGE_DAYS are not applied ("expired").
+ * - The attendance window is checked at the ARRIVAL time (device clock
+ *   corrected to the server's), not at sync time: a scan made after end +
+ *   grace is refused; a scan made inside the window still counts when it
+ *   arrives late - within the 2-hour offline buffer it is in before the
+ *   absents are marked, after it, it turns the AUTO absent into PRESENT.
+ *   Events older than MAX_AGE_DAYS are not applied ("expired").
  * - The device reports how many events it still holds; "0 left" moves its
- *   lastSyncedAt forward (used to finalize the day safely in Phase 21).
+ *   lastSyncedAt forward, so the day can close without waiting for the
+ *   rest of the buffer (see lib/finalize).
  * - No current subscription: the whole batch is refused (PlanInactiveError,
  *   HTTP 402) and the device KEEPS the scans; nothing is marked. Heartbeats
  *   (empty batches) still work.
@@ -118,7 +123,7 @@ export async function syncCounter(user: CounterContext, body: SyncBody) {
       }),
     );
   }
-  // This computer just delivered everything: a closed day may now be safe to finalize.
+  // This computer just delivered everything (or sent a heartbeat): a day whose window closed may now be closed.
   if (left === 0 && Date.now() - (lastFinalizeCheck.get(user.school.id) ?? 0) > 60_000) {
     lastFinalizeCheck.set(user.school.id, Date.now());
     await counterDb(user, (tx) => autoFinalize(tx, user.school.id, tz)).catch((e) => console.error("autoFinalize failed", e));
@@ -199,7 +204,8 @@ async function replay(
   if ((kind === "ok" || kind === "duplicate") && student) return { kind, student, time };
   if (kind === "inactive" && student) return { kind, student };
   if (kind === "conflict" && student) return { kind, student, message: "Marked absent by staff after this arrival." };
-  if (kind === "early" || kind === "closed" || kind === "dayoff" || kind === "expired") return { kind, message: "Outside the attendance window." };
+  if (kind === "closed") return { kind, message: WINDOW_CLOSED_MESSAGE };
+  if (kind === "early" || kind === "dayoff" || kind === "expired") return { kind, message: "Outside the attendance window." };
   if (kind === "suspended") return { kind, message: "The school's subscription was not active." };
   return { kind: kind === "invalid" ? "invalid" : "unknown" };
 }

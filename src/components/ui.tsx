@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
 import { icons, type IconName } from "@/components/icons";
 import { buttonClass, type ButtonSize, type ButtonVariant } from "@/components/button-styles";
-import { dtf } from "@/lib/dates";
+import { dtf, timeInZone } from "@/lib/dates";
 
 /*
  * Shared building blocks: every screen uses these, so the whole product
@@ -377,13 +377,7 @@ export function formatDate(d: Date, timeZone = "UTC"): string {
   return dtf("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone }).format(d);
 }
 
+/** "1 Dec 2026, 2:05 PM" (12-hour clock). */
 export function formatDateTime(d: Date, timeZone = "UTC"): string {
-  return dtf("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone,
-  }).format(d);
+  return `${formatDate(d, timeZone)}, ${timeInZone(d, timeZone)}`;
 }

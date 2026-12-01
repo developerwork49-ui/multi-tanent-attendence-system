@@ -1,14 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { Client, Form, makeSchool, markOn, putMark, sys, testEmail, testPassword, uid } from "./lib";
+import { Client, Form, makeSchool, markOn, sys, testEmail, testPassword, uid } from "./lib";
 import { newQrToken, qrPayload } from "../../src/lib/students";
 import { addDays, dateOnlyToDb, startOfDayInZone, todayInZone } from "../../src/lib/dates";
 import { minuteInZone } from "../../src/lib/attendance-window";
 
 /*
- * Closing days (Phase 21). Uses YESTERDAY with no time window, so the day
- * is always closed (at midnight) whatever time the tests run.
+ * Closing days: fully automatic. Uses YESTERDAY with no time window, so
+ * scanning for that day closed at midnight whatever time the tests run.
+ * (Exact timings - end + grace, the 2-hour buffer - are covered without a
+ * server in tests/isolation/day-closing.test.ts.)
  */
 const TZ = "Asia/Karachi";
 const DAY = 86400_000;
@@ -45,28 +47,27 @@ async function setup() {
 const dayRow = (schoolId: number, date = yesterday()) => sys((tx) => tx.attendanceDay.findUnique({ where: { schoolId_date: { schoolId, date: dateOnlyToDb(date) } } }));
 const mark = (studentId: number, date = yesterday()) => markOn(studentId, date);
 
-test("Closing days: sync-aware absent finalization (Phase 21)", async (t) => {
-  await t.test("a day waits for every counter computer, then closes by itself", async () => {
+/** Yesterday (no time window) closes at midnight; offline counters then get 2 hours, until 2:00 AM today. */
+const bufferOver = () => Date.now() >= startOfDayInZone(todayInZone(TZ), TZ).getTime() + 2 * 3600_000 + 60_000;
+
+test("Closing days: fully automatic, 2-hour buffer for offline counters", async (t) => {
+  await t.test("an offline counter can't hold a day up past the buffer; a late in-window scan still counts", async (tt) => {
+    if (!bufferOver()) return tt.skip("runs after 2:00 AM Karachi time");
     const { school, admin, sync } = await setup();
     const [present, absent1, absent2] = [await student(school.id), await student(school.id), await student(school.id)];
     const inactive = await student(school.id, { status: "INACTIVE" });
     const newcomer = await student(school.id, { createdAt: new Date() });
-    const gate = randomUUID();
     const office = randomUUID();
 
-    // The office computer still holds 3 scans: the day must wait.
+    // The office computer still holds 3 scans and never reports in.
     await sync(office, [], 3);
-    await sync(gate, [{ type: "scan", code: qrPayload(present.qrToken), at: noonYesterday() }]);
-    await admin.get("/school/attendance");
-    assert.equal(await dayRow(school.id), null, "not closed while a computer is waiting");
-    assert.equal(await mark(absent1.id), null);
-
-    // It reports in: now the day closes on the next check.
-    await sync(office, [], 0);
+    await sync(randomUUID(), [{ type: "scan", code: qrPayload(present.qrToken), at: noonYesterday() }]);
     await admin.get("/school/attendance");
     const row = await dayRow(school.id);
     assert.equal(row?.status, "FINALIZED");
     assert.equal(row?.finalizedById, null, "closed automatically");
+    assert.equal(row?.forced, true, "closed without the offline computer");
+    assert.match(JSON.stringify(row?.waitingDevices), /Gate PC/);
     assert.equal(row?.absentCount, 2);
     for (const s of [absent1, absent2]) {
       const m = await mark(s.id);
@@ -77,55 +78,33 @@ test("Closing days: sync-aware absent finalization (Phase 21)", async (t) => {
     assert.equal(await mark(inactive.id), null, "inactive students are not marked");
     assert.equal(await mark(newcomer.id), null, "students added after the day are not marked");
 
-    // A scan made inside the window, delivered late by another computer, wins over the automatic absent.
-    const late = await sync(randomUUID(), [{ type: "arrive", studentId: absent1.id, at: new Date(noonYesterday().getTime() - 2 * 3600_000) }]);
+    // The office computer finally sends a scan made inside the window: it wins over the automatic absent.
+    const late = await sync(office, [{ type: "arrive", studentId: absent1.id, at: new Date(noonYesterday().getTime() - 2 * 3600_000) }]);
     assert.equal(late.data!.results[0].result?.kind, "ok");
     assert.equal((await mark(absent1.id))?.status, "PRESENT");
   });
 
-  await t.test("reopen removes only automatic absents; closing by hand works again", async () => {
-    const { school, admin, sync } = await setup();
-    const [p, a, manual] = [await student(school.id), await student(school.id), await student(school.id)];
-    await putMark(school.id, manual.id, yesterday(), "ABSENT", "MANUAL");
-    await sync(randomUUID(), [{ type: "arrive", studentId: p.id, at: noonYesterday() }]);
-    await admin.get("/school/attendance");
+  await t.test("Edit mode still works after the day is closed (School Admin and counter)", async () => {
+    const { school, admin, counter, sync } = await setup();
+    const [p, a, b] = [await student(school.id), await student(school.id), await student(school.id)];
+    await sync(randomUUID(), [{ type: "arrive", studentId: p.id, at: noonYesterday() }], 0);
+    assert.equal((await dayRow(school.id))?.status, "FINALIZED");
     assert.equal((await mark(a.id))?.source, "AUTO");
 
-    const r = await admin.action("/school/attendance", "reopenDayAction", [undefined, new Form({ date: yesterday() })]);
-    assert.match(JSON.stringify(r.result), /1 automatic absent mark removed/);
-    assert.equal(await mark(a.id), null);
-    assert.equal((await mark(manual.id))?.source, "MANUAL", "manual marks stay");
-    assert.equal((await dayRow(school.id))?.status, "REOPENED");
-    await admin.get("/school/attendance");
-    assert.equal((await dayRow(school.id))?.status, "REOPENED", "a reopened day is not closed again automatically");
+    const r = await admin.action<{ ok: boolean }>("/school/attendance", "setAttendance", [a.id, yesterday(), "PRESENT"]);
+    assert.equal(r.result.ok, true);
+    assert.equal((await mark(a.id))?.status, "PRESENT");
+    assert.equal((await mark(a.id))?.source, "MANUAL");
 
-    const c = await admin.action("/school/attendance", "closeDay", [undefined, new Form({ date: yesterday() })]);
-    assert.match(JSON.stringify(c.result), /1 student marked absent/);
-    const row = await dayRow(school.id);
-    assert.equal(row?.status, "FINALIZED");
-    assert.ok(row?.finalizedById, "closed by the admin");
-    assert.equal((await mark(a.id))?.status, "ABSENT");
-    const again = await admin.action("/school/attendance", "closeDay", [undefined, new Form({ date: yesterday() })]);
-    assert.match(JSON.stringify(again.result), /already closed/);
+    const c = await counter.json<{ ok: boolean }>("/api/counter/mark", { type: "set", studentId: b.id, date: yesterday(), status: "P" });
+    assert.equal(c.data?.ok, true);
+    assert.equal((await mark(b.id))?.status, "PRESENT");
+    const back = await counter.json<{ ok: boolean }>("/api/counter/mark", { type: "set", studentId: p.id, date: yesterday(), status: "A" });
+    assert.equal(back.data?.ok, true);
+    assert.equal((await mark(p.id))?.status, "ABSENT");
   });
 
-  await t.test("an admin can close a day while computers are waiting (recorded as forced)", async () => {
-    const { school, admin, sync } = await setup();
-    const [p, a] = [await student(school.id), await student(school.id)];
-    const offline = randomUUID();
-    await sync(offline, [], 5);
-    await sync(randomUUID(), [{ type: "arrive", studentId: p.id, at: noonYesterday() }]);
-    await admin.get("/school/attendance");
-    assert.equal(await dayRow(school.id), null);
-    const r = await admin.action("/school/attendance", "closeDay", [undefined, new Form({ date: yesterday() })]);
-    assert.match(JSON.stringify(r.result), /Day closed/);
-    const row = await dayRow(school.id);
-    assert.equal(row?.forced, true);
-    assert.match(JSON.stringify(row?.waitingDevices), /Gate PC/);
-    assert.equal((await mark(a.id))?.status, "ABSENT");
-  });
-
-  await t.test("stale and retired computers don't hold days up; days without attendance are left alone", async () => {
+  await t.test("stale computers don't hold days up; days without attendance are left alone", async () => {
     const { school, admin, sync } = await setup();
     const a = await student(school.id);
     // No one present yesterday: probably a holiday, so nothing is closed automatically.
@@ -135,15 +114,9 @@ test("Closing days: sync-aware absent finalization (Phase 21)", async (t) => {
 
     const p = await student(school.id);
     const old = randomUUID();
-    const retired = randomUUID();
     await sync(old, [], 4);
-    await sync(retired, [], 2);
     await sync(randomUUID(), [{ type: "arrive", studentId: p.id, at: noonYesterday() }]);
     await sys((tx) => tx.counterDevice.update({ where: { id: old }, data: { lastSeenAt: new Date(Date.now() - 10 * DAY) } }));
-    const page = await admin.get("/school/counters");
-    assert.match(page.text, /2 waiting/);
-    const ret = await admin.action("/school/counters", "setDeviceActive", [undefined, new Form({ deviceId: retired, active: "false" })]);
-    assert.match(JSON.stringify(ret.result), /retired/);
     await admin.get("/school/attendance");
     assert.equal((await dayRow(school.id))?.status, "FINALIZED");
     assert.equal((await mark(a.id))?.status, "ABSENT");
@@ -157,7 +130,7 @@ test("Closing days: sync-aware absent finalization (Phase 21)", async (t) => {
     assert.equal((await mark(a.id))?.source, "AUTO");
   });
 
-  await t.test("today's panel explains when attendance closes; the daily job needs its secret", async () => {
+  await t.test("no manual close button; today's panel explains when scanning closes; the daily job needs its secret", async () => {
     const { school, admin } = await setup();
     await student(school.id);
     const m = minuteInZone(TZ);
@@ -165,7 +138,9 @@ test("Closing days: sync-aware absent finalization (Phase 21)", async (t) => {
       await sys((tx) =>
         tx.schoolSettings.create({ data: { schoolId: school.id, attendanceStartMinute: 0, attendanceEndMinute: Math.min(1400, m + 30), graceMinutes: 0, workingDays: 127 } }),
       );
-      assert.match((await admin.get("/school/attendance")).text, /Attendance closes at/);
+      const page = (await admin.get("/school/attendance")).text;
+      assert.match(page, /Scanning is open until \d{1,2}:\d{2} (AM|PM)/);
+      assert.doesNotMatch(page, /Close the day|Reopen day/);
     }
     assert.equal((await new Client().get("/api/cron/daily")).status, 401);
     const wrong = new Client();

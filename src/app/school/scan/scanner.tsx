@@ -6,7 +6,7 @@ import type { ScanResult, ScannedStudent } from "./types";
 import { Alert, Button, inputBase } from "@/components/ui";
 import { icons } from "@/components/icons";
 import { initials } from "@/lib/students";
-import { dtf } from "@/lib/dates";
+import { timeInZone } from "@/lib/dates";
 
 type Shown = ScanResult | { kind: "network" };
 type HistoryItem = { id: number; at: string; result: Shown };
@@ -80,7 +80,7 @@ export function Scanner({ initialCount, schoolTimeZone }: { initialCount: number
     setResult(r);
     beep(r.kind);
     if (r.kind === "ok") setCount((c) => c + 1);
-    const at = dtf("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: schoolTimeZone }).format(new Date());
+    const at = timeInZone(new Date(), schoolTimeZone, true);
     setHistory((h) => [{ id: ++seq.current, at, result: r }, ...h].slice(0, 30));
   }
 

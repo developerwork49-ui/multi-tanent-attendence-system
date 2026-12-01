@@ -5,10 +5,13 @@ import { snapshotIfStale } from "@/lib/db-monitor";
 import { deliverQueued } from "@/lib/email";
 
 /**
- * Daily job (Vercel Cron, see vercel.json):
- *  - closes recent school days that are safe to close, for every active
- *    school (counter syncs and admin page views do the same during the
- *    day; this catches days nobody looked at),
+ * Daily job (Vercel Cron, see vercel.json; 19:00 UTC = midnight in Pakistan):
+ *  - closes every school's recent days automatically, each by its own
+ *    schedule and time zone: once end + grace has passed and the counters
+ *    have reported in, or at the latest 2 hours later (lib/finalize).
+ *    Unscanned students become ABSENT (AUTO). Counter syncs/heartbeats and
+ *    School Admin page views do the same during the day, so most days
+ *    close within minutes; this job guarantees it even if nobody is online,
  *  - measures the database size for the growth history,
  *  - retries emails that could not be sent.
  *

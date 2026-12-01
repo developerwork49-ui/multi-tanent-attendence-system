@@ -86,12 +86,18 @@ test("School Admin: sections, student details, schedule, reports (Phase 18)", as
   });
 
   await t.test("the attendance schedule controls when scans count", async () => {
-    // (The test client sends one value per field; one school day is enough to check validation.)
-    const save = (start: string, end: string, grace: string) => a.action("/school/settings", "saveSchedule", [undefined, new Form({ start, end, grace, days: "1" })]);
-    const bad = await save("09:00", "08:00", "30");
-    assert.match(JSON.stringify(bad.result), /end time must be after/);
-    const half = await save("08:00", "", "30");
-    assert.match(JSON.stringify(half.result), /Enter a time like 09:00/);
+    // The form sends 12-hour parts: hour, minute, AM/PM. (The test client sends one value per field; one school day is enough.)
+    const save = (start: [string, string, string], end: [string, string, string], grace: string) =>
+      a.action("/school/settings", "saveSchedule", [
+        undefined,
+        new Form({ mode: "window", startHour: start[0], startMinute: start[1], startPeriod: start[2], endHour: end[0], endMinute: end[1], endPeriod: end[2], grace, days: "1" }),
+      ]);
+    const bad = await save(["9", "00", "AM"], ["8", "00", "AM"], "30");
+    assert.match(JSON.stringify(bad.result), /end time must be after the start time \(check AM \/ PM\)/);
+    const pmMistake = await save(["8", "00", "PM"], ["9", "00", "AM"], "30");
+    assert.match(JSON.stringify(pmMistake.result), /end time must be after/);
+    const half = await save(["8", "00", "AM"], ["", "", ""], "30");
+    assert.match(JSON.stringify(half.result), /Choose the end time/);
 
     const s = await sys((tx) => tx.student.findFirstOrThrow({ where: { schoolId: school.id, fullName: "Hamza Ali" } }));
     const scan = async () => (await a.action<{ kind: string; message?: string }>("/school/scan", "scanQr", [qrPayload(s.qrToken)])).result;
@@ -109,10 +115,13 @@ test("School Admin: sections, student details, schedule, reports (Phase 18)", as
       const early = await scan();
       assert.equal(early.kind, "early");
       assert.match(early.message ?? "", new RegExp(`opens at ${fmtMinute(m + 60)}`));
+      assert.match(early.message ?? "", /(AM|PM)\.$/, "12-hour time");
     }
     if (m >= 45) {
       await setWindow(0, m - 40, 10);
-      assert.equal((await scan()).kind, "closed");
+      const closed = await scan();
+      assert.equal(closed.kind, "closed");
+      assert.equal(closed.message, "Attendance window closed. Please contact the admin to update your attendance manually.");
     }
     await setWindow(Math.max(0, m - 60), Math.min(1439, m + 60), 30, 127 & ~(1 << new Date(new Date().toLocaleString("en-US", { timeZone: TZ })).getDay()));
     assert.equal((await scan()).kind, "dayoff");
@@ -120,11 +129,17 @@ test("School Admin: sections, student details, schedule, reports (Phase 18)", as
     assert.equal((await scan()).kind, "ok", "inside the window the scan counts");
 
     // Saving through the form works and is shown on the settings page.
-    const ok = await a.action("/school/settings", "saveSchedule", [undefined, new Form({ start: "07:45", end: "08:30", grace: "20", days: "1" })]);
-    assert.match(JSON.stringify(ok.result), /07:45 – 08:30 \(\+20 min grace\)/);
-    assert.match((await a.get("/school/settings")).html, /value="07:45"/);
+    const ok = await save(["7", "45", "AM"], ["8", "30", "AM"], "20");
+    assert.match(JSON.stringify(ok.result), /7:45 AM – 8:30 AM \(\+20 min grace\)/);
+    const page = (await a.get("/school/settings")).text;
+    assert.match(page, /7:45 AM – 8:30 AM/, "timeline shows the saved window");
+    assert.match(page, /After 8:50 AM/, "end + grace");
+    assert.match(page, /Until 10:50 AM/, "2-hour offline buffer");
     // School B never sees School A's schedule.
-    assert.doesNotMatch((await b.get("/school/settings")).html, /value="07:45"/);
+    assert.doesNotMatch((await b.get("/school/settings")).text, /7:45 AM – 8:30 AM/);
+    // "All day" removes the window.
+    const allDay = await a.action("/school/settings", "saveSchedule", [undefined, new Form({ mode: "allday", grace: "20", days: "1" })]);
+    assert.match(JSON.stringify(allDay.result), /No time window/);
   });
 
   await t.test("school profile is saved for the own school only", async () => {

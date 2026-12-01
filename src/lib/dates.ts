@@ -129,7 +129,10 @@ export function dateOnlyLabel(dateOnly: string): string {
   );
 }
 
-/** "14:05" in a time zone. */
-export function timeInZone(at: Date, timeZone: string): string {
-  return dtf("en-GB", { hour: "2-digit", minute: "2-digit", timeZone }).format(at);
+/** "2:05 PM" in a time zone (12-hour; with `seconds`: "2:05:09 PM"). */
+export function timeInZone(at: Date, timeZone: string, seconds = false): string {
+  const parts = dtf("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone }).formatToParts(at);
+  const part = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
+  const h = Number(part("hour")) % 24;
+  return `${h % 12 === 0 ? 12 : h % 12}:${part("minute")}${seconds ? `:${part("second")}` : ""} ${h < 12 ? "AM" : "PM"}`;
 }

@@ -1,7 +1,7 @@
 import "server-only";
 import type { Tx } from "@/lib/db";
 import { timeInZone, todayInZone } from "@/lib/dates";
-import { windowState } from "@/lib/attendance-window";
+import { WINDOW_CLOSED_MESSAGE, windowState } from "@/lib/attendance-window";
 import { getSchedule } from "@/lib/school-settings";
 import { addMarkIfEmpty, readMark, writeMark } from "@/lib/attendance-store";
 import { attendanceBlockedMessage, planAccess } from "@/lib/plan-access";
@@ -13,8 +13,12 @@ import type { ScanResult } from "@/lib/scan-types";
  * so both follow exactly the same rules:
  *
  * - the school's subscription must be current (expired = no attendance),
- * - the school's attendance window (refused before the start, after
- *   end + grace, and on non-school days),
+ * - the school's attendance window, a HARD block: refused before the
+ *   start, after end + grace ("Attendance window closed..."), and on
+ *   non-school days. The time checked is the arrival time: the server's
+ *   clock for live scans (School Admin scanner, counter); for scans an
+ *   offline counter sends later, the moment of the scan (device clock
+ *   corrected to the server's), so a scan made in time still counts,
  * - one attendance per student per day (a day holds one mark in the
  *   month row, so a second arrival is a harmless "already marked", even
  *   at the same moment),
@@ -46,7 +50,7 @@ export async function markArrival(
 
   const w = windowState(await getSchedule(tx, opts.schoolId), opts.timezone, at);
   if (w.kind === "before") return { kind: "early", message: `Attendance opens at ${w.opensAt}.` };
-  if (w.kind === "closed") return { kind: "closed", message: `Attendance for today closed at ${w.closedAt}. The office can mark late arrivals in the register.` };
+  if (w.kind === "closed") return { kind: "closed", message: WINDOW_CLOSED_MESSAGE };
   if (w.kind === "dayoff") return { kind: "dayoff", message: "Today is not a school day in your attendance settings." };
 
   const s = await tx.student.findFirst({

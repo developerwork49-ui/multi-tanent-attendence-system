@@ -67,18 +67,13 @@ test("attendance register (Phase 10)", async (t) => {
     assert.equal(bad.result.ok, false);
   });
 
-  await t.test("mark unscanned students absent (keeps existing marks)", async () => {
-    const r = await a.action(`/school/attendance`, "markRestAbsent", [undefined, new Form({ date: today, classId: String(classA.id) })]);
-    assert.match(JSON.stringify(r.result), /1 student marked absent/, "only Sara (class A, active, no mark)");
-    const marks = (await marksOf([ali.id, sara.id, bilal.id, gone.id])).filter((x) => x.date === today);
-    const m = Object.fromEntries(marks.map((x) => [x.studentId, x.status]));
-    assert.equal(m[ali.id], "PRESENT", "scan kept");
-    assert.equal(m[sara.id], "ABSENT");
-    assert.equal(m[bilal.id], "ABSENT");
-    assert.equal(m[gone.id], undefined, "inactive students untouched");
-    const again = await a.action(`/school/attendance`, "markRestAbsent", [undefined, new Form({ date: today })]);
-    assert.match(JSON.stringify(again.result), /already has a mark/);
-    void classB;
+  await t.test("closing is automatic: the manual close / mark-absent actions are gone", async () => {
+    for (const name of ["markRestAbsent", "closeDay", "reopenDayAction"]) {
+      await assert.rejects(a.action(`/school/attendance`, name, [undefined, new Form({ date: today, classId: String(classA.id) })]), /found 0 times/, name);
+    }
+    const page = (await a.get("/school/attendance")).text;
+    assert.doesNotMatch(page, /Close the day|Mark unscanned students absent|Reopen day/);
+    void [ali, sara, bilal, gone, classB];
   });
 
   await t.test("CSV export matches the grid and is safe to open in Excel", async () => {

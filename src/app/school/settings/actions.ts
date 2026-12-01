@@ -27,7 +27,15 @@ export async function saveProfile(_prev: FormState, formData: FormData): Promise
 
 export async function saveSchedule(_prev: FormState, formData: FormData): Promise<FormState> {
   const user = await requireSchoolAdmin();
-  const values = readFields(formData, ["start", "end", "grace"] as const);
+  const f = readFields(formData, ["mode", "start", "end", "grace", "startHour", "startMinute", "startPeriod", "endHour", "endMinute", "endPeriod"] as const);
+  // The form sends 12-hour parts (hour, minute, AM/PM); "start"/"end" text ("8:30 AM" or "08:30") is accepted too.
+  const time = (p: "start" | "end") => {
+    const [h, m, ap] = [f[`${p}Hour`], f[`${p}Minute`], f[`${p}Period`]];
+    if (!h && !m && !ap) return f[p];
+    return `${h}:${m.padStart(2, "0")} ${ap}`;
+  };
+  const allDay = f.mode === "allday";
+  const values = { start: allDay ? "" : time("start"), end: allDay ? "" : time("end"), grace: f.grace };
   const days = formData.getAll("days").map(String);
   const parsed = scheduleSchema.safeParse({ ...values, days });
   if (!parsed.success) return invalid(parsed.error, values);

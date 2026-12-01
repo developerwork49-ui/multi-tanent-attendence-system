@@ -4,16 +4,14 @@ import { Suspense } from "react";
 import { requireSchoolAdmin } from "@/lib/auth/dal";
 import { schoolDb } from "@/lib/db";
 import { pageParam, withQuery } from "@/lib/params";
-import { monthLabel, shiftMonth, todayInZone, dateOnlyLabel, timeInZone } from "@/lib/dates";
+import { monthLabel, shiftMonth, todayInZone, timeInZone } from "@/lib/dates";
 import { autoFinalize, dayState, type DayState } from "@/lib/finalize";
 import { loadRegister } from "@/lib/register";
 import { registerFilters } from "@/lib/register-params";
 import { PageSkeleton } from "@/components/page-skeleton";
-import { ActionButton } from "@/components/action-button";
 import { Button, Card, EmptyState, PageHeader, Pagination, subtleLink, buttonClass, inputBase } from "@/components/ui";
 import { icons } from "@/components/icons";
 import { RegisterGrid } from "./register-grid";
-import { closeDay, markRestAbsent, reopenDayAction } from "./actions";
 
 export const metadata: Metadata = { title: "Attendance register" };
 
@@ -34,7 +32,7 @@ async function Content({ searchParams }: { searchParams: PageProps<"/school/atte
   const f = registerFilters(sp, today);
   const page = pageParam(sp.page);
 
-  // Close any recent day that is now safe to close (see lib/finalize).
+  // Close any recent day whose time has come (automatic; see lib/finalize).
   await schoolDb(user, (tx) => autoFinalize(tx, user.school.id, user.school.timezone)).catch((e) => console.error("autoFinalize failed", e));
   const { reg, classes, day } = await schoolDb(
     user,
@@ -103,18 +101,7 @@ async function Content({ searchParams }: { searchParams: PageProps<"/school/atte
             <Link href="/school/attendance" className={subtleLink}>Reset</Link>
           )}
         </form>
-        {markDay && reg.total > 0 && <DayPanel state={day} date={markDay} tz={user.school.timezone} />}
-        {markDay && reg.total > 0 && typeof f.classId === "number" && day.kind !== "finalized" && (
-          <div className="flex flex-wrap items-center gap-3 border-t border-zinc-200 px-5 py-3.5 text-sm text-zinc-500">
-            <span>This class only: students not scanned on {dateOnlyLabel(markDay)} can be marked absent now:</span>
-            <ActionButton
-              action={markRestAbsent}
-              fields={{ date: markDay, classId: f.classId }}
-              label="Mark unscanned students absent"
-              confirm="Mark everyone in this class without a record today as absent?"
-            />
-          </div>
-        )}
+        {markDay && reg.total > 0 && <DayPanel state={day} tz={user.school.timezone} />}
       </Card>
 
       <Card className="overflow-hidden">
@@ -133,68 +120,58 @@ async function Content({ searchParams }: { searchParams: PageProps<"/school/atte
   );
 }
 
-/** Today's closing status: when absents are filled in, and what still holds it up. */
-function DayPanel({ state, date, tz }: { state: DayState; date: string; tz: string }) {
+/** Today's automatic closing status: when scanning ends and when absents are filled in. No buttons: closing is automatic. */
+function DayPanel({ state, tz }: { state: DayState; tz: string }) {
   if (state.kind === "not-school-day") return null;
   const t = (d: Date) => timeInZone(d, tz);
-  const row = "flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-zinc-200 px-5 py-3.5 text-sm";
-  const close = (label: string, confirm: string) => <ActionButton action={closeDay} fields={{ date }} label={label} confirm={confirm} />;
+  // closesAt is the first minute AFTER the window: "until 9:00 AM" is shown for a 9:01 close.
+  const last = (d: Date) => t(new Date(d.getTime() - 60_000));
+  const row = "border-t border-zinc-200 px-5 py-3.5 text-sm";
+  const editHint = "To correct a student, turn on Edit mode below.";
   switch (state.kind) {
     case "open":
       return (
         <div className={`${row} text-zinc-600`}>
-          <span>
-            Attendance closes at {t(new Date(state.closesAt.getTime() - 60_000))}. Students without a mark are then marked absent automatically, once every counter
-            computer has sent its scans.
-          </span>
+          Scanning is open until <strong className="font-medium text-zinc-950">{last(state.closesAt)}</strong>. After that, scans are refused and students
+          without a mark are marked absent automatically. Offline counter computers have until {last(state.deadline)} to send scans made in time.
         </div>
       );
     case "waiting":
       return (
         <div className={`${row} bg-amber-50/60 text-amber-900`}>
-          <div className="min-w-0 flex-1">
-            <p className="font-medium">
-              Attendance closed. Waiting for {state.devices.length} counter computer{state.devices.length === 1 ? "" : "s"} to send their scans before marking absents.
-            </p>
-            <ul className="mt-1 space-y-0.5 text-xs text-amber-900/80">
-              {state.devices.map((d) => (
-                <li key={d.id}>
-                  {d.label}
-                  {d.user && ` (${d.user})`} · last contact {t(d.lastSeenAt)}
-                  {d.pendingCount > 0 && ` · ${d.pendingCount} scan${d.pendingCount === 1 ? "" : "s"} waiting`}
-                </li>
-              ))}
-            </ul>
-            <Link href="/school/counters" className="mt-1 inline-block text-xs font-medium underline underline-offset-4">
-              Manage counter computers
-            </Link>
-          </div>
-          {close("Close the day now", "Mark everyone without a mark absent now? Scans still on those computers will correct it when they arrive.")}
+          <p className="font-medium">
+            Scanning closed at {last(state.closesAt)}. Waiting for {state.devices.length} offline counter computer{state.devices.length === 1 ? "" : "s"} to send
+            {state.devices.length === 1 ? " its" : " their"} scans. Absents are marked automatically when they do, or after {last(state.deadline)} at the latest.
+          </p>
+          <ul className="mt-1 space-y-0.5 text-xs text-amber-900/80">
+            {state.devices.map((d) => (
+              <li key={d.id}>
+                {d.label}
+                {d.user && ` (${d.user})`} · last contact {t(d.lastSeenAt)}
+                {d.pendingCount > 0 && ` · ${d.pendingCount} scan${d.pendingCount === 1 ? "" : "s"} waiting`}
+              </li>
+            ))}
+          </ul>
+          <Link href="/school/counters" className="mt-1 inline-block text-xs font-medium underline underline-offset-4">
+            Manage counter computers
+          </Link>
         </div>
       );
     case "ready":
       return (
         <div className={`${row} text-zinc-600`}>
-          <span className="flex-1">{state.taken ? "Attendance closed. All counter computers have sent their scans." : "Attendance closed. No one was marked present today (a holiday?), so nobody was marked absent automatically."}</span>
-          {close(state.taken ? "Mark unscanned students absent" : "Close the day anyway", "Mark every active student without a mark today as absent?")}
-        </div>
-      );
-    case "reopened":
-      return (
-        <div className={`${row} text-zinc-600`}>
-          <span className="flex-1">This day was reopened: it is not closed automatically again.</span>
-          {close("Close the day", "Mark every active student without a mark today as absent?")}
+          {state.taken
+            ? `Scanning closed at ${last(state.closesAt)}. Students without a mark are being marked absent automatically.`
+            : `Scanning closed at ${last(state.closesAt)}. No one was marked present today, so it is treated as a holiday and no one was marked absent. ${editHint}`}
         </div>
       );
     case "finalized":
       return (
         <div className={`${row} text-zinc-600`}>
-          <span className="flex-1">
-            Day closed at {t(state.at)} {state.by ? `by ${state.by}` : "automatically"}
-            {state.forced && " before every counter computer had reported"}. {state.absent} student{state.absent === 1 ? "" : "s"} marked absent. Scans made in time
-            that arrive later still count.
-          </span>
-          <ActionButton action={reopenDayAction} fields={{ date }} label="Reopen day" link confirm="Remove today's automatic absent marks?" />
+          Day closed automatically at {t(state.at)}: {state.absent} student{state.absent === 1 ? "" : "s"} marked absent.
+          {state.forced &&
+            ` ${state.waiting.length ? state.waiting.join(", ") : "Some counter computers"} had not sent ${state.waiting.length === 1 ? "its" : "their"} scans within the 2-hour buffer; scans made in time still turn an absent into present when they arrive.`}{" "}
+          {editHint}
         </div>
       );
   }

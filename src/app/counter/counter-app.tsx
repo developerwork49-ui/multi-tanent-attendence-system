@@ -1,8 +1,8 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addDays, daysOfMonth, dtf, monthLabel, shiftMonth, todayInZone, weekday } from "@/lib/dates";
-import { windowState, type Schedule, type WindowState } from "@/lib/attendance-window";
+import { addDays, daysOfMonth, dtf, monthLabel, shiftMonth, timeInZone, todayInZone, weekday } from "@/lib/dates";
+import { WINDOW_CLOSED_MESSAGE, windowState, type Schedule, type WindowState } from "@/lib/attendance-window";
 import { COUNTER_EDIT_DAYS, type ScanResult, type ScannedStudent } from "@/lib/scan-types";
 import { tokenFromScan } from "@/lib/qr-format";
 import {
@@ -51,7 +51,7 @@ type Cell = { m: Mark; t: string; pending?: boolean; auto?: boolean };
 type Marks = Map<number, Map<number, Cell>>;
 /** One arrival shown in "This session". result null = still checking with the server. */
 type Recent = { key: string; at: string; result: ScanResult | null; pending: boolean };
-type SyncReply = { ok: true; results: ({ id: string; date: string; result: ScanResult } | { id: string; error: string })[] };
+type SyncReply = { ok: true; results: ({ id: string; date: string; result: ScanResult } | { id: string; error: string })[]; serverTime?: string };
 
 const WEEKDAY = ["S", "M", "T", "W", "T", "F", "S"];
 const HEARTBEAT_MS = 20_000;
@@ -88,8 +88,24 @@ function parseBoot(d: RawBoot): Boot {
   return { ...d, students, byId: new Map(students.map((s) => [s.id, s])), byToken: new Map(students.map((s) => [s.token, s])) };
 }
 
-const hhmm = (d: Date, tz: string) => dtf("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: tz }).format(d);
-const hhmmss = (d: Date, tz: string) => dtf("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZone: tz }).format(d);
+const hhmm = (d: Date, tz: string) => timeInZone(d, tz);
+const hhmmss = (d: Date, tz: string) => timeInZone(d, tz, true);
+
+/*
+ * The attendance window follows the SERVER's clock, not this computer's:
+ * every sync reply tells us the server time, and the difference is applied
+ * to the window check and the clock shown here. (Scans still carry this
+ * computer's own time; the server corrects it the same way.)
+ */
+let skewMs = 0;
+const serverNow = () => new Date(Date.now() + skewMs);
+function learnServerTime(serverTime: string | undefined, sentAt: number, receivedAt: number) {
+  const server = serverTime ? new Date(serverTime).getTime() : NaN;
+  if (!Number.isFinite(server)) return;
+  const skew = server - (sentAt + receivedAt) / 2;
+  // A few seconds is just network delay.
+  skewMs = Math.abs(skew) > 5_000 ? skew : 0;
+}
 const BAD: ScanResult["kind"][] = ["unknown", "inactive", "invalid", "expired", "conflict", "suspended"];
 
 let audio: AudioContext | null = null;
@@ -118,7 +134,7 @@ function evaluateLocally(boot: Boot, input: { type: "scan"; code: string } | { t
   const tz = boot.school.timezone;
   const w = windowState(boot.schedule, tz, now);
   if (w.kind === "before") return { kind: "early", message: `Attendance opens at ${w.opensAt}.` };
-  if (w.kind === "closed") return { kind: "closed", message: `Attendance for today closed at ${w.closedAt}. The office can mark late arrivals in the register.` };
+  if (w.kind === "closed") return { kind: "closed", message: WINDOW_CLOSED_MESSAGE };
   if (w.kind === "dayoff") return { kind: "dayoff", message: "Today is not a school day in your attendance settings." };
   let s: Student | undefined;
   if (input.type === "scan") {
@@ -164,7 +180,7 @@ export function CounterApp() {
     }
   });
   const [edit, setEdit] = useState(false);
-  const [now, setNow] = useState(() => new Date());
+  const [now, setNow] = useState(() => serverNow());
   const [recent, setRecent] = useState<Recent[]>([]);
   const [query, setQuery] = useState("");
   const [online, setOnline] = useState(true);
@@ -273,6 +289,7 @@ export function CounterApp() {
         const all = await myQueue();
         const batch = all.slice(0, 50);
         let reply: SyncReply;
+        const askedAt = Date.now();
         try {
           reply = await api<SyncReply>("/api/counter/sync", {
             deviceId: await deviceId(),
@@ -304,6 +321,7 @@ export function CounterApp() {
           }
           throw e;
         }
+        learnServerTime(reply.serverTime, askedAt, Date.now());
         if (blockedRef.current) {
           blockedRef.current = null;
           setBlocked(null);
@@ -387,7 +405,7 @@ export function CounterApp() {
   // Clock; heartbeat (sync + other counters' marks); fresh student list now and then.
   useEffect(() => {
     // Logic (today, window) needs minute precision; the visible clock ticks on its own.
-    const clock = setInterval(() => setNow(new Date()), 15_000);
+    const clock = setInterval(() => setNow(serverNow()), 15_000);
     return () => clearInterval(clock);
   }, []);
   useEffect(() => {
@@ -473,13 +491,15 @@ export function CounterApp() {
         setNotice(blockedRef.current);
         return;
       }
+      // Sent with this computer's own time (the server corrects it); checked and shown in server time.
       const at = new Date();
+      const atServer = serverNow();
       const tzone = b.school.timezone;
-      const date = todayInZone(tzone, at);
+      const date = todayInZone(tzone, atServer);
       const day = Number(date.slice(8));
-      const local = evaluateLocally(b, input, at, (id) => (date.slice(0, 7) === monthRef.current ? marksRef.current.get(id)?.get(day) : undefined));
+      const local = evaluateLocally(b, input, atServer, (id) => (date.slice(0, 7) === monthRef.current ? marksRef.current.get(id)?.get(day) : undefined));
       const key = uuid();
-      const shown = hhmmss(at, tzone);
+      const shown = hhmmss(atServer, tzone);
       if (local.kind === "invalid") {
         beep("invalid");
         setRecent((r) => [{ key, at: shown, result: local, pending: false }, ...r].slice(0, 25));
@@ -676,7 +696,7 @@ export function CounterApp() {
       {(rosterSavedAt || notice) && (
         <div className="flex items-center justify-between gap-4 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900" role="status">
           <span>
-            {rosterSavedAt && `Working offline with the student list saved ${dtf("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: tz }).format(new Date(rosterSavedAt))}. Scans are saved on this computer. `}
+            {rosterSavedAt && `Working offline with the student list saved ${dtf("en-GB", { day: "numeric", month: "short", timeZone: tz }).format(new Date(rosterSavedAt))}, ${hhmm(new Date(rosterSavedAt), tz)}. Scans are saved on this computer. `}
             {notice}
           </span>
           {notice && (
@@ -990,14 +1010,14 @@ const RegisterTable = memo(function RegisterTable({
 
 /** The header clock (ticks every second without re-rendering the register). */
 function Clock({ tz }: { tz: string }) {
-  const [now, setNow] = useState(() => new Date());
+  const [now, setNow] = useState(() => serverNow());
   useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 1000);
+    const t = setInterval(() => setNow(serverNow()), 1000);
     return () => clearInterval(t);
   }, []);
   return (
     <span className="tabular-nums text-zinc-700">
-      {dtf("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: tz }).format(now)}
+      {dtf("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: tz }).format(now)}, {hhmmss(now, tz)}
     </span>
   );
 }
@@ -1097,7 +1117,7 @@ function WindowBadge({ win }: { win: WindowState | null }) {
     open: ["bg-emerald-50 text-emerald-800 ring-emerald-600/20", "Attendance open"],
     late: ["bg-amber-50 text-amber-800 ring-amber-600/25", `Late arrivals until ${"endsAt" in win ? win.endsAt : ""}`],
     before: ["bg-zinc-50 text-zinc-700 ring-zinc-500/20", `Opens at ${"opensAt" in win ? win.opensAt : ""}`],
-    closed: ["bg-zinc-50 text-zinc-700 ring-zinc-500/20", `Closed since ${"closedAt" in win ? win.closedAt : ""}`],
+    closed: ["bg-red-50 text-red-700 ring-red-600/20", `Window closed after ${"closedAt" in win ? win.closedAt : ""}`],
     dayoff: ["bg-zinc-50 text-zinc-700 ring-zinc-500/20", "Not a school day"],
   } as const;
   const [cls, label] = map[win.kind];
